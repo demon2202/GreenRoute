@@ -136,15 +136,30 @@ const Layout = ({ children, user, onLogout, theme, onThemeChange }) => {
     return location.pathname.startsWith(path);
   }, [location.pathname]);
 
+  // Initials for the avatar fallback — robust against empty/whitespace strings.
+  // filter(Boolean) drops empty chunks from "  John  " → ['John'] instead of [undefined, 'John'].
   const initials = (user?.displayName || 'User')
-    .split(' ')
-    .map(w => w[0])
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(w => w[0] || '')
     .slice(0, 2)
     .join('')
-    .toUpperCase();
+    .toUpperCase() || 'U';
+
+  // Close the mobile drawer on Escape key (a11y — backdrop alone isn't enough).
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') setMobileOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
 
   return (
     <div className={`app-layout ${theme}`}>
+      {/* Skip-to-content link — first focusable element for keyboard users */}
+      <a href="#main-content" className="gr-skip-link">Skip to content</a>
+
       {/* ── Sidebar (Slim / Expandable Rail) ── */}
       <aside className={`sidebar ${mobileOpen ? 'sidebar-mobile-open' : ''}`}>
         <div className="sidebar-inner">
@@ -187,6 +202,7 @@ const Layout = ({ children, user, onLogout, theme, onThemeChange }) => {
                     to={item.path}
                     className={`nav-link ${active ? 'active' : ''}`}
                     title={item.label}
+                    aria-current={active ? 'page' : undefined}
                   >
                     <div className="nav-icon-wrap">
                       <Icon name={item.icon} size={20} />
@@ -247,17 +263,20 @@ const Layout = ({ children, user, onLogout, theme, onThemeChange }) => {
         </div>
       </aside>
 
-      {/* Mobile Backdrop Overlay */}
+      {/* Mobile Backdrop Overlay — keyboard-accessible via role + tabIndex + Enter/Space */}
       {mobileOpen && (
         <div
           className="sidebar-backdrop"
           onClick={() => setMobileOpen(false)}
-          aria-hidden="true"
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMobileOpen(false); } }}
+          role="button"
+          aria-label="Close navigation menu"
+          tabIndex={0}
         />
       )}
 
       {/* Main Content Area */}
-      <main className="main-content-viewport">
+      <main className="main-content-viewport" id="main-content">
         {/* ── Mobile Top Header ── */}
         <header className="mobile-header">
           <button

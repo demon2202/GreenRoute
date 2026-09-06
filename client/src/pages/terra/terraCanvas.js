@@ -334,6 +334,7 @@ export async function buildMapLayer(route, { style = 'dark', kind = 'full', pins
 }
 
 function paintTrack(ctx, mapPts) {
+  if (!mapPts || mapPts.length < 2) return;
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -341,14 +342,25 @@ function paintTrack(ctx, mapPts) {
     ctx.beginPath();
     mapPts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
   };
-  // Clean solid orange route — NO glow, NO casing, just the line.
+  // ── Strava-premium route line: 3 passes, no casing clutter ──
+  // 1) Wide soft glow — the orange "neon" halo that lifts the line off the map.
+  //    Drawn first so the next passes sit on top of it.
+  ctx.shadowColor = 'rgba(252,76,2,0.85)';
+  ctx.shadowBlur = 28;
   trace();
-  ctx.strokeStyle = '#fc4c02'; // Strava orange
-  ctx.lineWidth = 14;
+  ctx.strokeStyle = 'rgba(252,76,2,0.35)';
+  ctx.lineWidth = 18;
   ctx.stroke();
+  // 2) Main solid orange — Strava signature #FC4C02, thick and confident
+  ctx.shadowBlur = 0;
   trace();
-  ctx.strokeStyle = '#ff8c5a'; // subtle inner highlight for depth
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#fc4c02';
+  ctx.lineWidth = 11;
+  ctx.stroke();
+  // 3) Inner highlight — a thin lighter core that gives the line a glossy 3D feel
+  trace();
+  ctx.strokeStyle = 'rgba(255,210,180,0.9)';
+  ctx.lineWidth = 2.5;
   ctx.stroke();
   ctx.restore();
 }
@@ -489,159 +501,205 @@ export async function renderStory(canvas, activity, view) {
   /* ── background ── */
   if (bg === 'map' && view.mapLayer) {
     ctx.drawImage(view.mapLayer, 0, 0, W, H);
-    // Premium vignette — darker edges, bright center — cinematic depth
+    // Cinematic vignette — darker edges only, no boxes
     ctx.save();
-    const vig = ctx.createRadialGradient(W / 2, H * 0.48, W * 0.25, W / 2, H * 0.48, W * 0.85);
+    const vig = ctx.createRadialGradient(W / 2, H * 0.5, W * 0.35, W / 2, H * 0.5, W * 0.9);
     vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(0.7, 'rgba(0,0,0,0.08)');
-    vig.addColorStop(1, 'rgba(0,0,0,0.35)');
+    vig.addColorStop(0.7, 'rgba(0,0,0,0.15)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.55)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
-    // Top gradient scrim for text readability
-    const topG = ctx.createLinearGradient(0, 0, 0, H * 0.42);
-    topG.addColorStop(0, 'rgba(0,0,0,0.55)');
-    topG.addColorStop(0.5, 'rgba(0,0,0,0.20)');
+    // Top scrim — only for text legibility, fades smoothly
+    const topG = ctx.createLinearGradient(0, 0, 0, H * 0.45);
+    topG.addColorStop(0, 'rgba(0,0,0,0.65)');
+    topG.addColorStop(0.6, 'rgba(0,0,0,0.18)');
     topG.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = topG;
-    ctx.fillRect(0, 0, W, H * 0.42);
-    // Bottom gradient scrim for stat readability
-    const btmG = ctx.createLinearGradient(0, H * 0.75, 0, H);
+    ctx.fillRect(0, 0, W, H * 0.45);
+    // Bottom scrim — fades up for the TERRA wordmark
+    const btmG = ctx.createLinearGradient(0, H * 0.82, 0, H);
     btmG.addColorStop(0, 'rgba(0,0,0,0)');
-    btmG.addColorStop(0.5, 'rgba(0,0,0,0.20)');
-    btmG.addColorStop(1, 'rgba(0,0,0,0.50)');
+    btmG.addColorStop(0.6, 'rgba(0,0,0,0.25)');
+    btmG.addColorStop(1, 'rgba(0,0,0,0.65)');
     ctx.fillStyle = btmG;
-    ctx.fillRect(0, H * 0.75, W, H * 0.25);
-    // subtle inset frame
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    ctx.lineWidth = 1.5 * S;
-    ctx.strokeRect(18 * S, 18 * S, W - 36 * S, H - 36 * S);
+    ctx.fillRect(0, H * 0.82, W, H * 0.18);
     ctx.restore();
   } else if (bg === 'photo' && view.img) {
     drawCover(ctx, view.img, W, H);
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, 'rgba(0,0,0,0.52)');
-    g.addColorStop(0.3, 'rgba(0,0,0,0.18)');
-    g.addColorStop(0.7, 'rgba(0,0,0,0.16)');
-    g.addColorStop(1, 'rgba(0,0,0,0.86)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    // Photo scrim — top for text, bottom for brand, transparent in middle so the
+    // photo and route remain the visual hero (no overall darkening).
+    ctx.save();
+    const topG = ctx.createLinearGradient(0, 0, 0, H * 0.45);
+    topG.addColorStop(0, 'rgba(0,0,0,0.70)');
+    topG.addColorStop(0.6, 'rgba(0,0,0,0.22)');
+    topG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topG;
+    ctx.fillRect(0, 0, W, H * 0.45);
+    const btmG = ctx.createLinearGradient(0, H * 0.78, 0, H);
+    btmG.addColorStop(0, 'rgba(0,0,0,0)');
+    btmG.addColorStop(0.5, 'rgba(0,0,0,0.30)');
+    btmG.addColorStop(1, 'rgba(0,0,0,0.75)');
+    ctx.fillStyle = btmG;
+    ctx.fillRect(0, H * 0.78, W, H * 0.22);
+    // Soft scrim across the route band so the orange pops over any photo
+    const bandG = ctx.createLinearGradient(0, (BAND.y - 80) * S, 0, (BAND.y + BAND.h + 80) * S);
+    bandG.addColorStop(0, 'rgba(0,0,0,0)');
+    bandG.addColorStop(0.5, 'rgba(0,0,0,0.35)');
+    bandG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bandG;
+    ctx.fillRect(0, (BAND.y - 80) * S, W, (BAND.h + 160) * S);
+    ctx.restore();
   }
-  // No colour fallback is painted behind a missing map/photo — the card may
-  // never be dyed a flat colour. Until tiles/photo arrive the canvas simply
-  // stays as-is; text and chips keep their own legibility.
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  const shadow = (on) => { ctx.shadowColor = ink.shadow; ctx.shadowBlur = on ? 24 * S : 0; };
+  // Soft drop shadow used on all floating text — keeps it readable over any background
+  // without ever drawing a box, pill, or panel behind it.
+  const txt = (sizePx, weight, family, color, blur = 18) => {
+    ctx.font = `${weight} ${Math.round(sizePx)}px ${family}`;
+    ctx.fillStyle = color;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = blur * S;
+    ctx.shadowOffsetY = 2 * S;
+  };
 
-  /* kicker — compact, elegant */
+  /* ── kicker — clean uppercase text, no pill, no box ── */
   const kicker = `${(activity.mode || mode.label).toUpperCase()} · ${dayLabel(activity.startTime)}`;
-  ctx.font = `600 ${Math.round(22 * S)}px ${FF}`;
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  shadow(true);
-  drawSpaced(ctx, kicker, W / 2, 148 * S, 5 * S);
-  shadow(false);
+  txt(22 * S, 700, FF, 'rgba(255,255,255,0.78)');
+  drawSpaced(ctx, kicker, W / 2, 170 * S, 5 * S);
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
-  /* title — refined size */
-  ctx.font = `800 ${Math.round(78 * S)}px ${FS}`;
-  const tLines = wrapLines(ctx, title, W - 240 * S, 2);
-  let headerEnd = 268 * S + (tLines.length - 1) * 96 * S;
+  /* ── title — big elegant serif, just text with a shadow ── */
+  ctx.font = `800 ${Math.round(76 * S)}px ${FS}`;
+  const tLines = wrapLines(ctx, title, W - 220 * S, 2);
+  let headerEnd = 290 * S + (tLines.length - 1) * 94 * S;
   ctx.fillStyle = ink.main;
-  shadow(true);
-  tLines.forEach((ln, i) => ctx.fillText(ln, W / 2, 268 * S + i * 96 * S));
-  shadow(false);
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = 28 * S;
+  ctx.shadowOffsetY = 3 * S;
+  tLines.forEach((ln, i) => ctx.fillText(ln, W / 2, 290 * S + i * 94 * S));
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
-  /* caption */
+  /* ── caption — soft white serif, just text ── */
   if (caption) {
-    ctx.font = `500 ${Math.round(44 * S)}px ${FS}`;
+    ctx.font = `500 ${Math.round(40 * S)}px ${FS}`;
     ctx.fillStyle = ink.soft;
-    const cLines = wrapLines(ctx, caption, W - 280 * S, 2);
-    const c0 = headerEnd + 126 * S;
-    shadow(true);
-    cLines.forEach((ln, i) => ctx.fillText(ln, W / 2, c0 + i * 62 * S));
-    shadow(false);
-    headerEnd = c0 + (cLines.length - 1) * 62 * S;
+    const cLines = wrapLines(ctx, caption, W - 260 * S, 2);
+    const c0 = headerEnd + 90 * S;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 18 * S;
+    ctx.shadowOffsetY = 2 * S;
+    cLines.forEach((ln, i) => ctx.fillText(ln, W / 2, c0 + i * 58 * S));
+    ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    headerEnd = c0 + (cLines.length - 1) * 58 * S;
   }
 
-  /* Where text may go before the map content:
-       map bg  → hero rows must end by ~1150 (chips + frame below)
-       photo   → everything ends above the rounded band */
-  const heroBottomCard = bg === 'map' ? 1146 : BAND.y - 140;
+  /* Where hero stats may go before the map content.
+     Hero rows must END (value baseline + descender) by ~1140 so the secondary
+     stats line at y=1185 has clean breathing room below them. */
+  const heroBottomCard = bg === 'map' ? 1130 : BAND.y - 160;
 
-  /* ── hero stat rows (Distance · Speed · Time — user-togglable) ── */
+  /* ── hero stat rows — Distance · Speed · Time, floating text only ──
+     Strava pattern: tiny uppercase label, then a HUGE bold value below it.
+     Layout math (in CARD units, scaled by S):
+       label baseline at y0            (font 20px → ascender ~15px)
+       value baseline at y0 + lvGap   (font vSize → ascender ~0.72·vSize)
+     For NO overlap, lvGap must be > value ascender, i.e. lvGap > 0.72·vSize.
+     With vSize=92, lvGap must be ≥ 66. We use 90 for generous breathing room.
+     Pitch (row-to-row) must be > lvGap + value descender (~0.25·vSize=23) +
+     label ascender (15) + visual gap. With vSize=92: pitch ≥ 90+23+15+20 = 148.
+     We use 180 so consecutive rows never touch. */
   const HERO = {
-    distance: { label: 'DISTANCE', value: `${distValue(Number(activity.distanceKm) || 0)} km` },
-    time: { label: 'TIME', value: durationWord(Number(activity.durationSec) || 0) },
-    avgSpeed: { label: 'SPEED', value: Number(activity.avgSpeedKmh) > 0 ? `${Number(activity.avgSpeedKmh).toFixed(1)} km/h` : '—' },
+    distance: { label: 'DISTANCE', value: `${distValue(Number(activity.distanceKm) || 0)}`, unit: 'km' },
+    time: { label: 'TIME', value: durationWord(Number(activity.durationSec) || 0), unit: '' },
+    avgSpeed: { label: 'SPEED', value: Number(activity.avgSpeedKmh) > 0 ? `${Number(activity.avgSpeedKmh).toFixed(1)}` : '—', unit: Number(activity.avgSpeedKmh) > 0 ? 'km/h' : '' },
   };
   const heroRows = stats.filter((k) => HERO[k]).map((k) => ({ key: k, ...HERO[k] }));
 
   if (heroRows.length) {
-    const availTop = headerEnd + 88 * S;
+    const availTop = headerEnd + 110 * S;
     const maxBottom = heroBottomCard * S - 20 * S;
-    // fit block height if the title/caption pushed text low
-    const basePitch = 150 * S;
-    const valGap = 100 * S;
-    const total0 = (heroRows.length - 1) * basePitch + valGap;
+    const basePitch = 180 * S;      // row-to-row baseline distance
+    const labelToValue = 90 * S;    // gap between label baseline and value baseline
+    const total0 = (heroRows.length - 1) * basePitch + labelToValue;
     const free = maxBottom - availTop;
     let scale = 1;
-    if (free < total0 + 90 * S && free > 150 * S) scale = Math.max(0.7, (free - 40 * S) / (total0 + 40 * S));
+    if (free < total0 + 60 * S && free > 180 * S) scale = Math.max(0.72, (free - 30 * S) / (total0 + 30 * S));
     const pitch = basePitch * scale;
     let startY;
-    if (free >= total0 * scale + 100 * S) {
+    if (free >= total0 * scale + 80 * S) {
       startY = availTop + (free - total0 * scale) / 2;
     } else {
       startY = Math.max(availTop, maxBottom - total0 * scale);
     }
-    shadow(true);
+
     heroRows.forEach((r, i) => {
       const y0 = startY + i * pitch;
-      ctx.font = `700 ${Math.round(24 * S * scale)}px ${FF}`;
-      ctx.fillStyle = ink.softer;
-      drawSpaced(ctx, r.label, W / 2, y0, 6 * S * scale);
-      let size = 88 * S * scale;
-      ctx.font = `800 ${Math.round(size)}px ${FS}`;
-      const cap = W - 300 * S;
+      // Tiny uppercase label — soft white, wide letter-spacing (Strava pattern)
+      ctx.font = `700 ${Math.round(20 * S * scale)}px ${FF}`;
+      ctx.fillStyle = 'rgba(255,255,255,0.62)';
+      ctx.shadowColor = 'rgba(0,0,0,0.55)';
+      ctx.shadowBlur = 12 * S;
+      ctx.shadowOffsetY = 2 * S;
+      drawSpaced(ctx, r.label, W / 2, y0, 8 * S * scale);
+
+      // Huge bold value — the hero of each row (92px is big but doesn't crash into the label)
+      let vSize = 92 * S * scale;
+      ctx.font = `800 ${Math.round(vSize)}px ${FS}`;
+      const cap = W - 220 * S;
       const vw = ctx.measureText(r.value).width;
-      if (vw > cap) { size = (size * cap) / vw; ctx.font = `800 ${Math.round(size)}px ${FS}`; }
+      if (vw > cap) { vSize = (vSize * cap) / vw; ctx.font = `800 ${Math.round(vSize)}px ${FS}`; }
       ctx.fillStyle = ink.main;
-      ctx.fillText(r.value, W / 2, y0 + valGap * scale);
+      ctx.shadowColor = 'rgba(0,0,0,0.65)';
+      ctx.shadowBlur = 28 * S;
+      ctx.shadowOffsetY = 4 * S;
+
+      // If there's a unit, render value + unit inline (value big, unit small)
+      if (r.unit) {
+        const unitSize = vSize * 0.38;
+        const valueW = ctx.measureText(r.value).width;
+        ctx.font = `700 ${Math.round(unitSize)}px ${FF}`;
+        const unitW = ctx.measureText(' ' + r.unit).width;
+        const totalW = valueW + unitW;
+        const startX = W / 2 - totalW / 2;
+        ctx.textAlign = 'left';
+        // Value (big)
+        ctx.font = `800 ${Math.round(vSize)}px ${FS}`;
+        ctx.fillStyle = ink.main;
+        ctx.fillText(r.value, startX, y0 + labelToValue * scale);
+        // Unit (small, baseline-aligned to value)
+        ctx.font = `700 ${Math.round(unitSize)}px ${FF}`;
+        ctx.fillStyle = 'rgba(255,255,255,0.78)';
+        ctx.fillText(' ' + r.unit, startX + valueW, y0 + labelToValue * scale - (vSize - unitSize) * 0.18);
+        ctx.textAlign = 'center';
+      } else {
+        ctx.fillText(r.value, W / 2, y0 + labelToValue * scale);
+      }
+      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
     });
-    shadow(false);
   }
 
-  /* ── stat chips (MAX / ELEV / ECO) — all identical size/format ── */
-  const chips = [];
-  if (stats.includes('maxSpeed') && hasMax) chips.push(`${Number(activity.maxSpeedKmh).toFixed(1)} MAX`);
-  if (stats.includes('elevation') && hasEle) chips.push(`${Math.round(Number(activity.elevationGainM) || 0)}m ELEV`);
-  if (stats.includes('eco')) chips.push(`${Math.round(Number(activity.ecoScore) || 0)} ECO`);
+  /* ── secondary stat row (MAX / ELEV / ECO) — floating text, separated by dots
+     Like Strava's secondary stats line:  42.8 MAX · 612m ELEV · 87 ECO
+     Fixed at y=1185 — well below the hero block (which ends by ~1140) and
+     above the route map area, so nothing ever overlaps it. */
+  const secondaryStats = [];
+  if (stats.includes('maxSpeed') && hasMax) secondaryStats.push({ label: 'MAX', value: `${Number(activity.maxSpeedKmh).toFixed(1)} km/h` });
+  if (stats.includes('elevation') && hasEle) secondaryStats.push({ label: 'ELEV', value: `${Math.round(Number(activity.elevationGainM) || 0)} m` });
+  if (stats.includes('eco')) secondaryStats.push({ label: 'ECO', value: `${Math.round(Number(activity.ecoScore) || 0)}` });
 
-  const chipTopCard = bg === 'map' ? 1172 : BAND.y - 16;
-  if (chips.length) {
-    ctx.font = `600 ${Math.round(16 * S)}px ${FF}`; // small, clean, uniform
-    const gap = 6 * S;
-    const horizPad = 20 * S;
-    const parts = chips.map((t) => ({ t, w: ctx.measureText(t).width + horizPad * 2 }));
-    const total = parts.reduce((s, p) => s + p.w, 0) + gap * (parts.length - 1);
-    const pillH = 30 * S;
-    let x = W / 2 - total / 2;
-    const top = chipTopCard * S;
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.5)';
-    ctx.shadowBlur = 14 * S;
-    for (const p of parts) {
-      roundRectPath(ctx, x, top, p.w, pillH, pillH / 2);
-      ctx.fillStyle = 'rgba(6,9,7,0.50)';
-      ctx.fill();
-      ctx.lineWidth = 1 * S;
-      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.88)';
-      ctx.textAlign = 'center';
-      ctx.fillText(p.t, x + p.w / 2, top + pillH / 2 + 5 * S);
-      x += p.w + gap;
-    }
-    ctx.restore();
+  if (secondaryStats.length) {
+    const secY = (bg === 'map' ? 1185 : BAND.y - 24) * S;
+    ctx.font = `600 ${Math.round(22 * S)}px ${FF}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+    ctx.shadowBlur = 16 * S;
+    ctx.shadowOffsetY = 2 * S;
+    // Build "value LABEL · value LABEL · value LABEL" string, render centered
+    const parts = secondaryStats.map((s) => `${s.value} ${s.label}`);
+    const joined = parts.join('   ·   ');
+    ctx.fillText(joined, W / 2, secY);
+    ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
   }
 
   /* ── photo mode: orange route drawn directly on the photo (no map tiles) ── */
@@ -683,15 +741,21 @@ export async function renderStory(canvas, activity, view) {
     }
   }
 
-  /* bottom caption + TERRA brand — refined */
-  ctx.font = `600 ${Math.round(13 * S)}px ${FF}`;
-  ctx.fillStyle = 'rgba(255,255,255,0.35)';
-  drawSpaced(ctx, 'REAL GPS TRACK', W / 2, 1816 * S, 2 * S);
-  ctx.font = `800 ${Math.round(46 * S)}px ${FF}`;
-  ctx.fillStyle = 'rgba(255,255,255,0.88)';
-  shadow(true);
-  drawSpaced(ctx, 'TERRA', W / 2, 1872 * S, 22 * S);
-  shadow(false);
+  /* bottom — TERRA wordmark only, no gold lines, no leaf dot.
+     Just clean typography with a soft shadow, sitting on the bottom scrim. */
+  ctx.font = `700 ${Math.round(13 * S)}px ${FF}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.38)';
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = 10 * S;
+  drawSpaced(ctx, 'GREENROUTE', W / 2, 1836 * S, 6 * S);
+
+  ctx.font = `800 ${Math.round(48 * S)}px ${FF}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.96)';
+  ctx.shadowColor = 'rgba(0,0,0,0.7)';
+  ctx.shadowBlur = 26 * S;
+  ctx.shadowOffsetY = 3 * S;
+  drawSpaced(ctx, 'TERRA', W / 2, 1890 * S, 18 * S);
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 }
 
 function dayLabel(iso) {

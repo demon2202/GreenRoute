@@ -4,6 +4,7 @@ import mapboxgl from 'mapbox-gl';
 import MapboxGeocoder from '@mapbox/mapbox-gl-geocoder';
 import '@mapbox/mapbox-gl-geocoder/dist/mapbox-gl-geocoder.css';
 import 'mapbox-gl/dist/mapbox-gl.css';
+import { useUI } from '../components/UIProvider';
 
 mapboxgl.accessToken = process.env.REACT_APP_MAPBOX_API_KEY;
 
@@ -937,6 +938,8 @@ const DepartureTime = ({ value, onChange }) => (
    MAIN COMPONENT
 ═══════════════════════════════════════════════════════════ */
 const RoutePlanner = ({ user }) => {
+  /* ── Toast/confirm provider (replaces browser alert()) ── */
+  const { toast, confirm } = useUI();
   /* ── Refs ── */
   const mapContainer   = useRef(null);
   const map            = useRef(null);
@@ -1003,6 +1006,9 @@ const RoutePlanner = ({ user }) => {
   const physicalTraveledKmRef = useRef(0);
   const lastGPSCoordRef = useRef(null);
   const isTripVerifiedRef = useRef(false);
+  /* Compass / follow-mode state — for the persistent recenter-and-orient button */
+  const [userHeading, setUserHeading] = useState(null);
+  const [followingUser, setFollowingUser] = useState(false);
 
   const activeStepRef = useRef(activeStep);
   useEffect(() => { activeStepRef.current = activeStep; }, [activeStep]);
@@ -1018,7 +1024,7 @@ const RoutePlanner = ({ user }) => {
 
   const handleLocateMe = useCallback(() => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+      toast('Geolocation is not supported by your browser.', 'error');
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -1053,6 +1059,43 @@ const RoutePlanner = ({ user }) => {
       easing: easeInOutCubic
     });
   }, [is3D]);
+
+  /* ── Compass / Recenter button handler ──
+     Google Maps' most-tapped button. Tapping toggles between:
+     1. "Follow me" mode — map centers on user + rotates to their heading (3D pitch)
+     2. North-up mode — map resets bearing to 0, stops following
+     We also listen for manual map drag to auto-disable follow mode. */
+  const handleCompassClick = useCallback(() => {
+    if (!map.current) return;
+    if (followingUser) {
+      // Switch to north-up, stop following
+      setFollowingUser(false);
+      map.current.easeTo({ bearing: 0, pitch: 0, duration: 600 });
+    } else {
+      // Enable follow mode — recenter + orient to heading if available
+      setFollowingUser(true);
+      if (userLiveLocation.current) {
+        map.current.easeTo({
+          center: userLiveLocation.current,
+          bearing: userHeading || 0,
+          pitch: 55,
+          zoom: Math.max(map.current.getZoom(), 16),
+          duration: 800,
+        });
+      } else {
+        // No location yet — trigger a locate
+        handleLocateMe();
+      }
+    }
+  }, [followingUser, userHeading, handleLocateMe]);
+
+  // Listen for manual map drag → disable follow mode (Google Maps behavior)
+  useEffect(() => {
+    if (!map.current) return;
+    const onDragStart = () => { if (followingUser) setFollowingUser(false); };
+    map.current.on('dragstart', onDragStart);
+    return () => { map.current?.off('dragstart', onDragStart); };
+  }, [followingUser]);
 
   const recenterCamera = useCallback(() => {
     if (!map.current) return;
@@ -1829,19 +1872,22 @@ const RoutePlanner = ({ user }) => {
     if(!map.current) return;
     clearRouteLayer();
 
-    /* Draw inactive routes first (muted) */
+    /* Draw inactive routes first (muted) — includes same-mode alternatives
+       so the user can see all route options on the map at once, like Google Maps.
+       Previously the filter `route.mode===activeRoute.mode` hid same-mode alts. */
     allRoutes.forEach((route,i)=>{
-      if(route.mode===activeRoute.mode) return;
+      if(route.id===activeRoute.id) return; // skip the SELECTED route — drawn on top
       const color=MODE_META[route.mode]?.color||'#94a3b8';
+      const isSameMode = route.mode===activeRoute.mode;
       const srcId=`rp-alt-src-${i}`;
       map.current.addSource(srcId,{type:'geojson',data:{type:'Feature',properties:{},geometry:route.geometry}});
       map.current.addLayer({id:`rp-alt-casing-${i}`,type:'line',source:srcId,
         layout:{'line-join':'round','line-cap':'round'},
-        paint:{'line-color':'#fff','line-width':['interpolate',['linear'],['zoom'],10,6,14,10,18,16],'line-opacity':0.5}
+        paint:{'line-color':'#fff','line-width':['interpolate',['linear'],['zoom'],10,6,14,10,18,16],'line-opacity':isSameMode?0.6:0.5}
       });
       map.current.addLayer({id:`rp-alt-${i}`,type:'line',source:srcId,
         layout:{'line-join':'round','line-cap':'round'},
-        paint:{'line-color':color,'line-width':['interpolate',['linear'],['zoom'],10,3,14,6,18,10],'line-opacity':0.4}
+        paint:{'line-color':color,'line-width':['interpolate',['linear'],['zoom'],10,3,14,6,18,10],'line-opacity':isSameMode?0.55:0.4,'line-dasharray':isSameMode?[3,2]:[1,0]}
       });
       /* Click to select */
       map.current.on('click',`rp-alt-${i}`,()=>selectRoute(route));
@@ -1997,7 +2043,7 @@ const RoutePlanner = ({ user }) => {
   /* ── Plan route ── */
   const planRoute = async () => {
     if(!origin||!destination) return;
-    if(!modes.length) { alert('Select at least one transport mode.'); return; }
+    if(!modes.length) { toast('Select at least one transport mode.', 'warning'); return; }
     setShowModal(false); setLoading(true); setRoutes([]); setSelectedRoute(null);
     setMapSelectDestMode(false);
     cancelAnim();
@@ -2029,9 +2075,9 @@ const RoutePlanner = ({ user }) => {
         fetchWeather(destination.coordinates[1],destination.coordinates[0]);
         fetchAqi(destination.coordinates[1],destination.coordinates[0]);
         fetchElevation(first.geometry?.coordinates||[]);
-      } else { alert('No routes found. Try different locations.'); }
+      } else { toast('No routes found. Try different locations.', 'warning'); }
     } catch(err){
-      alert(err.response?.data?.error||'Failed to plan route.');
+      toast(err.response?.data?.error || 'Failed to plan route.', 'error');
     } finally {
       setLoading(false);
     }
@@ -2102,7 +2148,7 @@ const RoutePlanner = ({ user }) => {
     
     if (activeGPS) {
       if (!navigator.geolocation) {
-        alert('Geolocation is not supported by your browser.');
+        toast('Geolocation is not supported by your browser.', 'error');
         setUseGPS(false);
         if(coords.length) startRouteAnimation(coords,meta.mapIcon,meta.color,false,true);
         return;
@@ -2122,17 +2168,26 @@ const RoutePlanner = ({ user }) => {
       
       watchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => {
-          const { latitude, longitude } = pos.coords;
+          const { latitude, longitude, heading } = pos.coords;
           const currentPos = [longitude, latitude];
-          
+
+          // Capture heading for the compass button (null when stationary or unsupported)
+          if (heading != null && !Number.isNaN(heading)) {
+            setUserHeading(heading);
+            // If follow mode is on, keep the map rotated to the user's heading
+            if (followingUser && map.current) {
+              map.current.easeTo({ bearing: heading, center: currentPos, duration: 400 });
+            }
+          }
+
           if (travMarker.current) {
             travMarker.current.setLngLat(currentPos);
           }
-          
+
           if (map.current) {
             map.current.easeTo({ center: currentPos, zoom: 17, pitch: 55, duration: 800 });
           }
-          
+
           if (lastGPSCoordRef.current) {
             const stepKm = getOrthoDistance(
               lastGPSCoordRef.current[1], lastGPSCoordRef.current[0],
@@ -2215,7 +2270,7 @@ const RoutePlanner = ({ user }) => {
         },
         (err) => {
           console.error(err);
-          alert('GPS tracking error: ' + err.message + '. Falling back to simulation mode.');
+          toast('GPS tracking error: ' + err.message + '. Falling back to simulation mode.', 'error', 5000);
           setUseGPS(false);
           const meta = MODE_META[selectedRouteRef.current?.mode] || {};
           const coords = selectedRouteRef.current?.geometry?.coordinates || [];
@@ -2987,7 +3042,7 @@ const fetchAqi = async (lat, lon) => {
                             if (origin && destination) {
                               planRoute();
                             } else {
-                              alert('Please set both origin and destination.');
+                              toast('Please set both origin and destination.', 'warning');
                             }
                           }}
                           disabled={loading}
@@ -3040,6 +3095,62 @@ const fetchAqi = async (lat, lon) => {
                 })}
               </div>
             )}
+
+            {/* ── Alternative routes carousel (same-mode alternatives) ──
+                Google Maps shows 2-3 route options side-by-side so the user
+                can pick by ETA/distance/eco. The backend already returns up to
+                2 alts per mode (api.js /route) — we were just never rendering
+                them. Now each same-mode alt gets a horizontal card with a delta
+                vs the currently selected route. */}
+            {routes.length > 0 && selectedRoute && (() => {
+              const sameModeAlts = routes.filter(r => r.mode === selectedRoute.mode);
+              if (sameModeAlts.length <= 1) return null;
+              return (
+                <div style={{
+                  display: 'flex', gap: 8, overflowX: 'auto', padding: '4px 2px 8px',
+                  marginBottom: 10, scrollSnapType: 'x mandatory',
+                }}>
+                  {sameModeAlts.map((r, i) => {
+                    const isSel = r.id === selectedRoute.id;
+                    const deltaMin = r.duration - selectedRoute.duration;
+                    const deltaKm = (Number(r.distance) - Number(selectedRoute.distance)).toFixed(1);
+                    return (
+                      <button
+                        key={r.id || i}
+                        onClick={() => selectRoute(r)}
+                        style={{
+                          flex: '0 0 auto', minWidth: 130, padding: '10px 12px',
+                          borderRadius: 12, cursor: 'pointer',
+                          border: isSel ? '2px solid var(--primary, #4A7C59)' : '1.5px solid var(--border-color, #e2e8f0)',
+                          background: isSel ? 'rgba(74,124,89,0.08)' : 'var(--bg-secondary, #fff)',
+                          textAlign: 'left', fontFamily: 'inherit',
+                          transition: 'all 0.15s ease',
+                          scrollSnapAlign: 'start',
+                        }}
+                      >
+                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted, #94a3b8)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                          {i === 0 ? 'Route 1' : `Alt ${i}`}
+                        </div>
+                        <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
+                          {r.duration}m
+                          {!isSel && deltaMin !== 0 && (
+                            <span style={{
+                              fontSize: '0.72rem', fontWeight: 700, marginLeft: 6,
+                              color: deltaMin < 0 ? '#16a34a' : '#dc2626',
+                            }}>
+                              {deltaMin > 0 ? '+' : ''}{deltaMin}m
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                          {Number(r.distance).toFixed(1)} km
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {/* Route cards */}
             {panel!=='directions'&&routes.length>0&&(
@@ -3441,6 +3552,27 @@ const fetchAqi = async (lat, lon) => {
                 <line x1="12" y1="20" x2="12" y2="23"/>
                 <line x1="1" y1="12" x2="4" y2="12"/>
                 <line x1="20" y1="12" x2="23" y2="12"/>
+              </svg>
+            </button>
+
+            {/* ── Compass / Recenter button ──
+                Google Maps' signature control. Shows a compass needle that
+                rotates with the user's heading. Tapping toggles follow-mode
+                (centers + orients to heading) vs north-up. */}
+            <button
+              className={`rp-map-btn ${followingUser ? 'on' : ''}`}
+              onClick={handleCompassClick}
+              title={followingUser ? "North up (stop following)" : "Recenter & orient to my heading"}
+              aria-label={followingUser ? "Switch to north-up view" : "Recenter and follow my heading"}
+            >
+              <svg
+                width="20" height="20" viewBox="0 0 24 24" fill="none"
+                style={{ transform: userHeading != null ? `rotate(${userHeading}deg)` : 'none', transition: 'transform 0.3s ease' }}
+              >
+                {/* Compass rose — red north needle, gray south */}
+                <path d="M12 2 L15 12 L12 10 L9 12 Z" fill="#ef4444" stroke="#ef4444" strokeWidth="1" strokeLinejoin="round"/>
+                <path d="M12 22 L9 12 L12 14 L15 12 Z" fill="currentColor" opacity="0.4" stroke="currentColor" strokeWidth="1" strokeLinejoin="round"/>
+                <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
               </svg>
             </button>
 

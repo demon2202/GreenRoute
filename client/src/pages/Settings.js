@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { readMapStyle, setMapStyle } from '../mapTheme';
 
@@ -72,7 +72,7 @@ const Icon = ({ name, size = 20 }) => {
   return icons[name] || null;
 };
 
-const Settings = ({ user, theme, onThemeChange }) => {
+const Settings = ({ user, theme, themeMode, onThemeChange }) => {
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [email, setEmail] = useState(user?.email || '');
   const [saving, setSaving] = useState(false);
@@ -97,12 +97,20 @@ const Settings = ({ user, theme, onThemeChange }) => {
     setNotifications(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
+  // Hydrate notification preferences from the server-stored user profile.
+  // Falls back to the defaults defined above if the user has no saved prefs.
+  useEffect(() => {
+    if (user?.notifications) {
+      setNotifications(prev => ({ ...prev, ...user.notifications }));
+    }
+  }, [user]);
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     setSaving(true);
     setMsg('');
     try {
-      await axios.put('/api/profile', { displayName, email });
+      await axios.put('/api/profile', { displayName, email, notifications });
       setMsg('Profile updated successfully!');
       setTimeout(() => setMsg(''), 3500);
     } catch (err) {
@@ -245,7 +253,7 @@ const Settings = ({ user, theme, onThemeChange }) => {
               <div className="theme-options-grid">
                 {/* Light Mode Option */}
                 <div
-                  className={`theme-option-card ${theme === 'light' ? 'selected' : ''}`}
+                  className={`theme-option-card ${themeMode === 'light' ? 'selected' : ''}`}
                   onClick={() => onThemeChange('light')}
                 >
                   <div className="theme-preview-box light-preview">
@@ -262,7 +270,7 @@ const Settings = ({ user, theme, onThemeChange }) => {
 
                 {/* Dark Mode Option */}
                 <div
-                  className={`theme-option-card ${theme === 'dark' ? 'selected' : ''}`}
+                  className={`theme-option-card ${themeMode === 'dark' ? 'selected' : ''}`}
                   onClick={() => onThemeChange('dark')}
                 >
                   <div className="theme-preview-box dark-preview">
@@ -279,7 +287,7 @@ const Settings = ({ user, theme, onThemeChange }) => {
 
                 {/* System Option */}
                 <div
-                  className={`theme-option-card ${theme === 'auto' ? 'selected' : ''}`}
+                  className={`theme-option-card ${themeMode === 'auto' ? 'selected' : ''}`}
                   onClick={() => onThemeChange('auto')}
                 >
                   <div className="theme-preview-box system-preview">

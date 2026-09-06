@@ -3,6 +3,7 @@ import axios from 'axios';
 import { TerraIcon, ModeGlyph, ModePill } from './Icons';
 import { fmtDist, fmtDuration, weekdayShort, co2SavedKg, MODE_META } from './geo';
 import { MODES } from './constants';
+import { TerraGoals, TerraRecap } from './TerraStats';
 
 /* ────────────────────────────────────────────────────────────
    TERRA home — hero + "Recent journeys" gallery.
@@ -65,6 +66,17 @@ export default function TerraHome({ goRecord, goDetail, goEdit }) {
           <div><b>{totals.co2.toFixed(2)} kg</b><span>CO₂ avoided</span></div>
         </div>
       </section>
+
+      {/* ── Strava-style motivation dashboard ──
+          Weekly goals ring + monthly recap card. Pure-client from the
+          activities list — no backend changes. Transforms the home
+          from a static gallery into a "your fitness journey" view. */}
+      {list.length > 0 && (
+        <div className="terra-stats-row">
+          <TerraGoals activities={list} />
+          <TerraRecap activities={list} />
+        </div>
+      )}
 
       <div className="terra-section-title">
         <h2>Recent journeys</h2>

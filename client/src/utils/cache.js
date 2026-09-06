@@ -1,15 +1,41 @@
-// In-memory data cache to enable instant, silky-smooth tab navigation without loading flicker
+// In-memory data cache with TTL support.
+// Old entries (no timestamp) are migrated gracefully and treated as fresh.
 const memoryStore = new Map();
 
+const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5 minutes — sane default for most cached data
+
+/**
+ * Get cached data, respecting TTL.
+ * @param {string} key
+ * @param {*} fallback — returned if no cache or cache expired
+ * @returns {*}
+ */
 export const getCachedData = (key, fallback = null) => {
   if (memoryStore.has(key)) {
-    return memoryStore.get(key);
+    const entry = memoryStore.get(key);
+    // entry shape: { data, expiresAt }
+    if (entry && (!entry.expiresAt || entry.expiresAt > Date.now())) {
+      return entry.data;
+    }
+    memoryStore.delete(key);
   }
   try {
     const local = localStorage.getItem(`gr_cache_${key}`);
     if (local) {
       const parsed = JSON.parse(local);
-      memoryStore.set(key, parsed);
+      // Backwards-compatible: old format was raw data, new is { data, expiresAt }.
+      // If we got an object that looks like our envelope, validate the TTL.
+      if (parsed && typeof parsed === 'object' && 'data' in parsed && 'expiresAt' in parsed) {
+        if (parsed.expiresAt > Date.now()) {
+          memoryStore.set(key, parsed);
+          return parsed.data;
+        }
+        // Expired — clean up
+        localStorage.removeItem(`gr_cache_${key}`);
+        return fallback;
+      }
+      // Legacy raw entry — accept it (treat as no TTL) and migrate to new format on next set
+      memoryStore.set(key, { data: parsed, expiresAt: 0 });
       return parsed;
     }
   } catch {
@@ -18,10 +44,20 @@ export const getCachedData = (key, fallback = null) => {
   return fallback;
 };
 
-export const setCachedData = (key, data) => {
-  memoryStore.set(key, data);
+/**
+ * Set cached data with optional TTL.
+ * @param {string} key
+ * @param {*} data
+ * @param {number} ttlMs — time-to-live in ms (0 = no expiry). Defaults to 5 minutes.
+ */
+export const setCachedData = (key, data, ttlMs = DEFAULT_TTL_MS) => {
+  const entry = {
+    data,
+    expiresAt: ttlMs > 0 ? Date.now() + ttlMs : 0,
+  };
+  memoryStore.set(key, entry);
   try {
-    localStorage.setItem(`gr_cache_${key}`, JSON.stringify(data));
+    localStorage.setItem(`gr_cache_${key}`, JSON.stringify(entry));
   } catch {
     /* ignore storage errors */
   }
@@ -29,7 +65,7 @@ export const setCachedData = (key, data) => {
 
 /**
  * Clear all cached data on logout.
- * Prevents cross-account data leakage on shared devices (audit §5.8).
+ * Prevents cross-account data leakage on shared devices.
  */
 export const clearAllCache = () => {
   memoryStore.clear();

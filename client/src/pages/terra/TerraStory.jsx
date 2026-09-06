@@ -303,8 +303,8 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
     <div className="terra-page">
       <div className="record-top" style={{ marginBottom: 14 }}>
         <div>
-          <div className="terra-hero-kicker"><TerraIcon name="leaf" size={13} /> TERRA STORY</div>
-          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>Make it yours</div>
+          <div className="terra-story-kicker"><TerraIcon name="leaf" size={13} /> TERRA STORY</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6, letterSpacing: '-0.01em' }}>Make it yours</div>
           <div className="record-note" style={{ textAlign: 'left' }}>{weekdayShort(activity.startTime)} · {fmtDist(activity.distanceKm)} km · {fmtDuration(activity.durationSec)}</div>
         </div>
         <button className="terra-btn ghost" onClick={goHome}><TerraIcon name="back" size={16} /> Back</button>

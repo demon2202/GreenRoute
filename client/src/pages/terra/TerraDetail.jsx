@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import TerraMapView from './TerraMapView';
+import TerraAnalysis from './TerraAnalysis';
 import { ModeGlyph, TerraIcon } from './Icons';
 import { fmtDist, fmtDuration, weekdayShort, fmtSpeed } from './geo';
 import { resolveMapStyle, setMapStyle } from '../../mapTheme';
@@ -124,6 +125,14 @@ export default function TerraDetail({ activityId, goHome, onEditStory }) {
             </div>
           ))}
         </div>
+
+        {/* ── Strava-style analysis sheet ──
+            Collapsible per-km splits + elevation profile + moving time.
+            Hidden by default so the immersive map stays the focus;
+            tap "Analysis" to expand. */}
+        {a && a.route && a.route.length > 1 && (
+          <TerraAnalysis activity={a} />
+        )}
       </div>
     </div>
   );

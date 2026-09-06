@@ -78,7 +78,10 @@ export default function TerraMapView({ points, center, zoom, follow = false, fit
     }
   }
 
-  // (Re)create the map when the theme preference changes.
+  // Create the map ONLY ONCE on mount. Theme changes are handled in-place
+  // by flipTheme() which calls setMapStyleTheme() (a live style swap, no
+  // recreation). Previously the [theme] dep recreated the whole map every
+  // toggle — wasted ~400ms and dropped the user's current zoom/position.
   useEffect(() => {
     let disposed = false;
     const wrap = wrapRef.current;
@@ -94,8 +97,6 @@ export default function TerraMapView({ points, center, zoom, follow = false, fit
         wrap.map = map;
         wrap.Lib = Lib;
         applyTrack(wrap, pointsRef.current, follow);
-        // applyTheme lets parents switch map colours; the map is re-created
-        // so the real track + markers are always re-drawn on the new style.
         if (onReady) onReady({ map, Lib, applyTheme: (t) => { if (t === 'dark' || t === 'normal') setTheme(t); } });
       })
       .catch(() => {
@@ -114,13 +115,16 @@ export default function TerraMapView({ points, center, zoom, follow = false, fit
       wrap.finishMarker = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [theme]);
+  }, []); // mount only — theme handled by flipTheme
 
   const flipTheme = async (next) => {
     setTheme((cur) => {
       const n = next || (cur === 'dark' ? 'normal' : 'dark');
       setMapStyle(n); // persist preference
+      // Live style swap — no map recreation. Re-applies the track after the
+      // new style settles so the route always stays visible.
       setMapStyleTheme(wrapRef.current.map, n);
+      setTimeout(() => applyTrack(wrapRef.current, pointsRef.current, follow), 80);
       return n;
     });
   };

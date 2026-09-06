@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { getCachedData, setCachedData } from '../utils/cache';
+import { useUI } from '../components/UIProvider';
 
 /* ── Minimalist SVG icons matching the reference designs ── */
 const Icon = ({ name, size = 18 }) => {
@@ -100,6 +101,7 @@ const TripHistory = ({ user }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
   const navigate = useNavigate();
+  const { confirm, toast } = useUI();
 
   useEffect(() => {
     loadTrips();
@@ -120,17 +122,38 @@ const TripHistory = ({ user }) => {
   };
 
   const handleClearHistory = async () => {
-    if (!window.confirm('Are you sure you want to clear your trip history?')) return;
+    const ok = await confirm(
+      'Are you sure you want to clear your entire trip history? This cannot be undone.',
+      {
+        title: 'Clear trip history',
+        confirmLabel: 'Clear all',
+        danger: true,
+      }
+    );
+    if (!ok) return;
     try {
       await axios.delete('/api/history');
       setTrips([]);
+      toast('Trip history cleared', 'success');
     } catch (e) {
       console.error('Clear history error:', e);
+      toast('Could not clear history. Please try again.', 'error');
     }
   };
 
   const exportCSV = () => {
     if (!trips.length) return;
+    // Escape CSV-special characters per RFC 4180: wrap in quotes and
+    // double any embedded quotes (so `He said "hi"` → `"He said ""hi"""`).
+    // Also prefix cells starting with = + - @ so spreadsheet apps don't
+    // treat them as formulas (CSV injection protection).
+    const escapeCell = (val) => {
+      const s = String(val == null ? '' : val);
+      let escaped = s.replace(/"/g, '""');
+      // Guard against formula injection: =cmd|' /root/path'!A1 type attacks
+      if (/^[=+\-@\t\r]/.test(escaped)) escaped = "'" + escaped;
+      return `"${escaped}"`;
+    };
     const rows = [
       ['Date', 'Origin', 'Destination', 'Mode', 'Distance (km)', 'Duration (min)', 'CO2 Saved (kg)', 'Calories'],
       ...trips.map(t => [
@@ -144,7 +167,7 @@ const TripHistory = ({ user }) => {
         t.calories || 0,
       ]),
     ];
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(r => r.map(c => `"${c}"`).join(',')).join('\n');
+    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(r => r.map(escapeCell).join(',')).join('\n');
     const encoded = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encoded);

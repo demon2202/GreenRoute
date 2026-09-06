@@ -3,6 +3,7 @@ import axios from 'axios';
 import mapboxgl from 'mapbox-gl';
 import { io } from 'socket.io-client';
 import 'mapbox-gl/dist/mapbox-gl.css';
+import TerritoryOnboarding from '../components/TerritoryOnboarding';
 import './Territories.css';
 
 mapboxgl.accessToken = process.env.REACT_APP_MAPBOX_API_KEY;
@@ -15,9 +16,12 @@ const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// Dynamic HSL color matching user schema (generates unique color for every user)
-const getOwnerColor = (ownerId) => {
+// Dynamic HSL color matching user schema (generates unique color for every user).
+// `isMe` differentiates the current user's territories (solid green) from rivals'
+// (hash-hue) so the player can tell at a glance what's theirs.
+const getOwnerColor = (ownerId, isMe = false) => {
   if (!ownerId) return '#64748b'; // Slate gray fallback
+  if (isMe) return '#10b981'; // Always green for the current user — critical readability fix
 
   const idStr = ownerId.toString();
   let hash = 0;
@@ -26,7 +30,9 @@ const getOwnerColor = (ownerId) => {
   }
 
   let hue = Math.abs(hash) % 360;
-  return `hsl(${hue}, 85%, 52%)`;
+  // Avoid greens (120° ± 30°) for rivals so they never look like "me"
+  if (hue > 90 && hue < 150) hue = (hue + 60) % 360;
+  return `hsl(${hue}, 78%, 56%)`;
 };
 
 // Calculate distance between two coordinates in meters (Haversine)
@@ -347,12 +353,18 @@ const Territories = ({ user, theme }) => {
       const coords = cell.boundary;
       const isMe = cell.owner?._id === userRef.current?._id || cell.owner === userRef.current?._id;
       const color = getOwnerColor(cell.owner?._id || cell.owner, isMe);
+      const cellId = cell._id || cell.cellId;
+      // Check if this cell is currently under attack (real-time)
+      const attack = attackedCellsRef.current?.get(cellId);
+      const underAttack = !!attack;
 
       return {
         type: 'Feature',
         properties: {
-          cellId: cell._id || cell.cellId,
-          color: color
+          cellId: cellId,
+          color: color,
+          underAttack: underAttack ? 1 : 0,
+          attackProgress: attack ? `${attack.laps}/${attack.requiredLaps}` : ''
         },
         geometry: {
           type: 'Polygon',
@@ -700,6 +712,35 @@ const Territories = ({ user, theme }) => {
     }
   }, []);
 
+  // ── Real-time attack progress ──
+  // The server emits `attackProgress` on every lap of a territory attack.
+  // Previously NO client listened — the game felt dead because you couldn't see
+  // attacks happening in real time. Now we track active attacks on cells and
+  // surface a toast when YOUR territory is being attacked.
+  const attackedCellsRef = useRef(new Map()); // cellId → { attackerName, laps, requiredLaps, ts }
+  const handleAttackProgress = useCallback((data) => {
+    if (!data) return;
+    const { territoryId, attackerName, lapsCompleted, requiredLaps, ownerId } = data;
+    if (!territoryId) return;
+    attackedCellsRef.current.set(territoryId, {
+      attackerName: attackerName || 'Someone',
+      laps: lapsCompleted || 0,
+      requiredLaps: requiredLaps || 3,
+      ts: Date.now(),
+    });
+    // Force a redraw so the pulsing animation kicks in
+    if (cellsRef.current.length) fetchVisibleCells();
+    // If it's MY territory being attacked, surface a prominent toast
+    const isMine = ownerId && userRef.current?._id &&
+      String(ownerId) === String(userRef.current._id);
+    if (isMine && lapsCompleted === 1) {
+      // Only toast on the FIRST lap to avoid spamming
+      triggerHapticFeedback();
+      setErrorMsg(`⚠️ ${attackerName || 'Someone'} is attacking your territory! (${lapsCompleted}/${requiredLaps} laps)`);
+      setTimeout(() => setErrorMsg(''), 6000);
+    }
+  }, [fetchVisibleCells]);
+
   useEffect(() => {
     const socketUrl = axios.defaults.baseURL || 'https://greenroute-backend-syxi.onrender.com';
     const token = typeof localStorage !== 'undefined' ? localStorage.getItem('gr_token') : null;
@@ -711,11 +752,12 @@ const Territories = ({ user, theme }) => {
     socket.current.on('cellCaptured', handleRemoteClaim);
     socket.current.on('activityCreated', handleRemoteActivity);
     socket.current.on('territoryStolen', handleStolenAlert);
+    socket.current.on('attackProgress', handleAttackProgress);
 
     return () => {
       if (socket.current) socket.current.disconnect();
     };
-  }, [handleRemoteClaim, handleRemoteActivity, handleStolenAlert]);
+  }, [handleRemoteClaim, handleRemoteActivity, handleStolenAlert, handleAttackProgress]);
 
   // GPS Marker avatar update
   const updateOrCreateUserMarker = useCallback((lat, lng) => {
@@ -967,8 +1009,13 @@ const Territories = ({ user, theme }) => {
     map.current = new mapboxgl.Map({
       container: mapContainer.current,
       style: mapStyle,
-      center: [78.9629, 20.5937],
-      zoom: 4.2,
+      // Start at the user's last-known location (saved on the User model), not a
+      // hardcoded India-center. Falls back to a one-shot GPS fix, then to India
+      // only as a last resort so the first paint isn't a confusing flyover.
+      center: userRef.current?.lastCoords
+        ? [userRef.current.lastCoords.lng, userRef.current.lastCoords.lat]
+        : (user?.lastCoords ? [user.lastCoords.lng, user.lastCoords.lat] : [78.9629, 20.5937]),
+      zoom: userRef.current?.lastCoords || user?.lastCoords ? 13 : 4.2,
       pitch: 0,
       bearing: 0,
       attributionControl: false
@@ -1051,7 +1098,24 @@ const Territories = ({ user, theme }) => {
           source: 'grid-cells',
           paint: {
             'fill-color': ['get', 'color'],
-            'fill-opacity': 0.18
+            // Cells under attack pulse with higher opacity (red-ish overlay
+            // comes from the dedicated grid-cells-attack layer below).
+            'fill-opacity': ['case', ['==', ['get', 'underAttack'], 1], 0.45, 0.18]
+          }
+        });
+      }
+
+      // 2b. Attack overlay — bright red pulsing fill for cells currently under attack.
+      // Sits on top of grid-cells-fill so the warning reads clearly even on dark themes.
+      if (!map.current.getLayer('grid-cells-attack')) {
+        map.current.addLayer({
+          id: 'grid-cells-attack',
+          type: 'fill',
+          source: 'grid-cells',
+          filter: ['==', ['get', 'underAttack'], 1],
+          paint: {
+            'fill-color': '#ef4444',
+            'fill-opacity': 0.35
           }
         });
       }
@@ -1135,6 +1199,11 @@ const Territories = ({ user, theme }) => {
 
   return (
     <div className="territory-page">
+      {/* ── First-run onboarding tutorial ──
+          Shows 4 coachmarks for new users (0 areaOwned). Dismissible,
+          persists in localStorage, only shows once per device. */}
+      <TerritoryOnboarding user={user} />
+
       {/* ── FLOATING MOBILE ACTION BAR (High-visibility, 1-tap GPS & Recenter controls) ── */}
       <div className="territory-floating-mobile-bar">
         {/* Main GPS Toggle */}
@@ -1347,7 +1416,7 @@ const Territories = ({ user, theme }) => {
               borderRadius: 18, padding: '14px 12px', textAlign: 'center',
               boxShadow: '0 4px 14px rgba(245,158,11,0.08)'
             }}>
-              <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 }}>Hex Cells</div>
+              <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 }}>Territories</div>
               <span className="value" style={{ fontSize: '1.45rem', fontWeight: 900, color: '#f59e0b', fontFamily: "'Outfit', sans-serif" }}>
                 {cells.filter(c => c.owner === user?._id || c.owner?._id === user?._id).length}
               </span>

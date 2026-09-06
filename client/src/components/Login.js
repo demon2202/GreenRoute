@@ -223,6 +223,7 @@ const Login = ({ onLogin }) => {
                       type="text"
                       className={`lp-input ${errors.displayName ? 'err' : ''}`}
                       placeholder="Full Name"
+                      aria-label="Full name"
                       value={form.displayName}
                       onChange={handleChange}
                       autoComplete="name"
@@ -246,6 +247,7 @@ const Login = ({ onLogin }) => {
                     type="email"
                     className={`lp-input ${errors.email ? 'err' : ''}`}
                     placeholder="Email Address"
+                    aria-label="Email address"
                     value={form.email}
                     onChange={handleChange}
                     autoComplete="email"
@@ -268,6 +270,7 @@ const Login = ({ onLogin }) => {
                     type={showPassword ? 'text' : 'password'}
                     className={`lp-input ${errors.password ? 'err' : ''}`}
                     placeholder={isSignup ? 'Password (min. 8 characters)' : 'Password'}
+                    aria-label="Password"
                     value={form.password}
                     onChange={handleChange}
                     autoComplete={isSignup ? 'new-password' : 'current-password'}
@@ -278,7 +281,8 @@ const Login = ({ onLogin }) => {
                     className="lp-eye-btn"
                     onClick={() => setShowPassword(v => !v)}
                     disabled={loading}
-                    tabIndex="-1"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
                   >
                     {showPassword ? (
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

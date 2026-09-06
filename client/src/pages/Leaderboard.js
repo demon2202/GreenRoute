@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { getCachedData, setCachedData } from '../utils/cache';
+import { computeEquivalences, formatEquivalences } from '../utils/co2Equivalences';
 
 /* ── SVG medal icons ── */
 const Medal = ({ rank }) => {
@@ -72,6 +73,9 @@ const LeaderboardAvatar = ({ name, image, size = 40, border = 'none' }) => {
 const Leaderboard = ({ user }) => {
   const [activeTab, setActiveTab] = useState('green'); // 'green' or 'territory'
   const [sortBy, setSortBy] = useState('empireScore'); // sorting inside territory tab
+  // Multi-category sort on the green tab — data already exists on the server,
+  // we just weren't exposing the toggle. CO₂ | Distance | Trips | Calories
+  const [greenCategory, setGreenCategory] = useState('co2');
 
   // Cached data retrieval
   const cachedGreen = getCachedData('leaderboard_green', { list: [], user: null });
@@ -151,7 +155,22 @@ const Leaderboard = ({ user }) => {
     );
   };
 
-  const filtered = getFilteredList();
+  // Apply client-side re-sort by category on the green tab.
+  // The backend always returns CO₂-sorted; we re-sort by the user's chosen
+  // category and re-rank so the podium + table reflect the chosen metric.
+  const applyCategorySort = (list) => {
+    if (activeTab !== 'green' || greenCategory === 'co2') return list;
+    const field = {
+      co2: 'totalCo2Saved',
+      distance: 'totalDistance',
+      trips: 'totalTrips',
+      calories: 'calories',
+    }[greenCategory];
+    const sorted = [...list].sort((a, b) => (Number(b[field]) || 0) - (Number(a[field]) || 0));
+    return sorted.map((u, i) => ({ ...u, rank: i + 1 }));
+  };
+
+  const filtered = applyCategorySort(getFilteredList());
 
   // Top 3 Podium
   const first = filtered.find(u => u.rank === 1);
@@ -392,6 +411,50 @@ const Leaderboard = ({ user }) => {
         </div>
       )}
 
+      {/* ── ALWAYS-VISIBLE "YOU" CARD with rank context + equivalences ──
+          Previously the "Your Standing" card vanished for everyone outside top 50,
+          which is ~95% of users. Now it always renders with motivational context:
+          your absolute rank, how far behind the leader you are, and what your
+          CO₂ savings actually mean in tangible terms (trees, car km, phone charges). */}
+      <YourStandingCard
+        user={user}
+        currentUser={activeTab === 'green' ? currentGreenUser : currentTerritoryUser}
+        activeTab={activeTab}
+        totalUsers={(activeTab === 'green' ? greenList : territoryList).length}
+        leader={filtered[0] || null}
+      />
+
+      {/* ── Multi-category sort pills (green tab only) ──
+          Backend returns CO₂-sorted; client re-sorts. The data already
+          exists on each user row — we just weren't surfacing the toggle. */}
+      {activeTab === 'green' && greenList.length > 0 && (
+        <div style={{
+          display: 'flex', gap: 8, marginBottom: '1.25rem', flexWrap: 'wrap',
+        }}>
+          {[
+            { id: 'co2', label: 'CO₂ Saved', unit: 'kg' },
+            { id: 'distance', label: 'Distance', unit: 'km' },
+            { id: 'trips', label: 'Trips', unit: '' },
+            { id: 'calories', label: 'Calories', unit: '' },
+          ].map(cat => (
+            <button
+              key={cat.id}
+              onClick={() => setGreenCategory(cat.id)}
+              style={{
+                padding: '6px 14px', borderRadius: 999,
+                border: greenCategory === cat.id ? '1.5px solid var(--primary, #10b981)' : '1.5px solid var(--border-color, #e2e8f0)',
+                background: greenCategory === cat.id ? 'rgba(16,185,129,0.10)' : 'transparent',
+                color: greenCategory === cat.id ? 'var(--primary, #10b981)' : 'var(--text-secondary, #64748b)',
+                fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer',
+                fontFamily: 'inherit', transition: 'all 0.15s ease',
+              }}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* ── PODIUM DISPLAY ── */}
       {filtered.length > 0 && !query && (
         <div style={{
@@ -578,9 +641,9 @@ const Leaderboard = ({ user }) => {
                 (query ? filtered : remainingList).map(u => (
                   <tr key={u.userId} style={{
                     borderBottom: '1px solid var(--border-color, #f1f5f9)',
-                    background: user._id === u.userId ? 'linear-gradient(90deg, rgba(16,185,129,0.06) 0%, transparent 100%)' : 'transparent',
+                    background: String(user._id) === String(u.userId) ? 'linear-gradient(90deg, rgba(16,185,129,0.06) 0%, transparent 100%)' : 'transparent',
                     transition: 'background var(--dur-fast)',
-                    boxShadow: user._id === u.userId ? 'inset 2.5px 0 0 var(--primary)' : 'none',
+                    boxShadow: String(user._id) === String(u.userId) ? 'inset 2.5px 0 0 var(--primary)' : 'none',
                   }}>
                     <td style={S.td}>
                       {u.rank <= 3 ? <Medal rank={u.rank} /> : <span style={S.rankText}>#{u.rank}</span>}
@@ -589,8 +652,8 @@ const Leaderboard = ({ user }) => {
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                         <LeaderboardAvatar name={u.displayName} image={u.image} size={36} />
                         <div>
-                          <span style={{ fontSize: '0.9rem', fontWeight: user._id === u.userId ? 800 : 700, color: 'var(--text-primary)' }}>{u.displayName}</span>
-                          {user._id === u.userId && <span style={S.youBadge}>YOU</span>}
+                          <span style={{ fontSize: '0.9rem', fontWeight: String(user._id) === String(u.userId) ? 800 : 700, color: 'var(--text-primary)' }}>{u.displayName}</span>
+                          {String(user._id) === String(u.userId) && <span style={S.youBadge}>YOU</span>}
                         </div>
                       </div>
                     </td>
@@ -627,10 +690,120 @@ const Leaderboard = ({ user }) => {
       <style>{`
         @keyframes slideUp { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
         @keyframes bounce { 0%, 100% { transform: translateY(-50%) translateY(0); } 50% { transform: translateY(-50%) translateY(-6px); } }
+        @keyframes trophyGlow {
+          0% { filter: drop-shadow(0 0 4px rgba(251, 191, 36, 0.4)); transform: scale(1); }
+          100% { filter: drop-shadow(0 0 16px rgba(251, 191, 36, 0.85)); transform: scale(1.04); }
+        }
       `}</style>
     </div>
   );
 };
+
+/* ── YourStandingCard ──
+   Always renders, even when the user is outside the top 50 (the previous
+   behavior hid it → 95% of users saw nothing personal). Shows:
+     - Rank context: "#47 of 1,204"
+     - Motivational subtext: "Climb 3 spots to crack the top 50"
+                            or "23% behind the leader"
+     - Equivalences: "4.2 kg CO₂ = 🌳 0.2 trees · 🚗 21.9 km · 🔌 512 charges"
+   Falls back gracefully when currentUser is null (server hasn't responded). */
+function YourStandingCard({ user, currentUser, activeTab, totalUsers, leader }) {
+  // Build display data from either the server-returned currentUser object,
+  // or from the logged-in user object itself (worst case).
+  const myScore = activeTab === 'green'
+    ? Number(user?.stats?.totalCo2Saved || 0)
+    : Number(user?.territoryStats?.empireScore || 0);
+  const myRank = currentUser?.rank || '—';
+  const myTrips = user?.stats?.totalTrips || 0;
+  const leaderScore = activeTab === 'green'
+    ? Number(leader?.totalCo2Saved || 0)
+    : Number(leader?.empireScore || 0);
+  const pctBehind = (leaderScore > 0 && myScore > 0)
+    ? Math.round((1 - myScore / leaderScore) * 100)
+    : null;
+
+  // Equivalences for CO₂ tab
+  const equiv = activeTab === 'green' ? computeEquivalences(myScore) : null;
+
+  // Motivational subtext
+  let subtext = '';
+  if (typeof myRank === 'number') {
+    if (myRank <= 3) subtext = "👑 You're on the podium!";
+    else if (myRank <= 10) subtext = `So close — climb ${myRank - 3} spots to reach the podium.`;
+    else if (myRank <= 50) subtext = `Climb ${myRank - 10} spots to crack the top 10.`;
+    else subtext = `Climb ${myRank - 50} spots to crack the top 50.`;
+  } else if (pctBehind !== null) {
+    subtext = `You're ${pctBehind}% behind the leader. Keep going!`;
+  } else {
+    subtext = 'Log a trip to enter the leaderboard.';
+  }
+
+  return (
+    <div style={{
+      background: 'linear-gradient(135deg, var(--bg-secondary, #fff) 0%, rgba(16,185,129,0.08) 100%)',
+      border: '1.5px solid rgba(16,185,129,0.25)',
+      borderRadius: 20,
+      padding: '1.25rem 1.5rem',
+      marginBottom: '1.5rem',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '1.25rem',
+      flexWrap: 'wrap',
+      boxShadow: '0 8px 24px rgba(16,185,129,0.08)',
+    }}>
+      {/* Rank badge */}
+      <div style={{
+        minWidth: 72, height: 72, borderRadius: '50%',
+        background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+        display: 'flex', flexDirection: 'column',
+        alignItems: 'center', justifyContent: 'center',
+        color: '#fff', flexShrink: 0,
+        boxShadow: '0 6px 16px rgba(16,185,129,0.3)',
+      }}>
+        <div style={{ fontSize: '1.4rem', fontWeight: 900, lineHeight: 1 }}>
+          {typeof myRank === 'number' ? `#${myRank}` : '—'}
+        </div>
+        <div style={{ fontSize: '0.6rem', fontWeight: 700, opacity: 0.85, marginTop: 2 }}>RANK</div>
+      </div>
+
+      {/* Stats + context */}
+      <div style={{ flex: 1, minWidth: 200 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+            {activeTab === 'green'
+              ? `${myScore.toFixed(2)} kg CO₂ saved`
+              : `${myScore} Empire pts`}
+          </span>
+          {activeTab === 'green' && (
+            <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              · {myTrips} journeys
+            </span>
+          )}
+          {typeof myRank === 'number' && totalUsers > 0 && (
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+              of {totalUsers}+
+            </span>
+          )}
+        </div>
+        <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: 4, fontWeight: 500 }}>
+          {subtext}
+        </div>
+        {/* Equivalences — only on green tab */}
+        {equiv && myScore > 0 && (
+          <div style={{
+            marginTop: 8, display: 'flex', gap: 14, flexWrap: 'wrap',
+            fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600,
+          }}>
+            <span title="Mature trees absorbing CO₂ for one year">🌳 {equiv.trees} trees</span>
+            <span title="Km of petrol driving avoided">🚗 {equiv.carKm} km</span>
+            <span title="Full phone battery charges">🔌 {equiv.phoneCharges}</span>
+            <span title="Plastic bottles not manufactured">♻️ {equiv.plasticBottles}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /* ── Inline styles ── */
 const S = {
