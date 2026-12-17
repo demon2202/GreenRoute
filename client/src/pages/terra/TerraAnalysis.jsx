@@ -1,15 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { MODE_META } from './geo';
 
 /* ────────────────────────────────────────────────────────────
-   TerraAnalysis — Strava-style post-ride analysis sheet.
+   TerraAnalysis - Strava-style post-ride analysis sheet.
    Shows on TerraDetail below the map:
      - Per-kilometer splits table (split time, avg speed, elevation gain)
      - Elevation profile SVG (gradient-coloured by steepness)
      - Speed/pace profile SVG
      - Moving vs stopped time breakdown
 
-   All computed client-side from the activity's `route` array —
+   All computed client-side from the activity's `route` array -
    no backend changes needed. Pure data viz, no external deps.
    ──────────────────────────────────────────────────────────── */
 
@@ -22,6 +21,34 @@ const Haversine = (a, b) => {
     Math.sin(dLng/2) ** 2;
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(x)));
 };
+
+/* Clock formatter that keeps hours readable: 68m → "1h 08m".
+   Seconds are only shown under a minute - "42m 00s" was pure noise. */
+function fmtClock(sec) {
+  const s = Math.max(0, Math.round(sec));
+  const totalMin = Math.round(s / 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (totalMin) return `${totalMin}m`;
+  return `${s}s`;
+}
+
+/* Real moving time from the track: only count segments whose implied speed is
+   plausible. The old code summed per-km split times (which always equals the
+   whole elapsed time), so "Moving" was always 100% and "Stopped" never showed. */
+function movingTime(route, totalSec) {
+  let moving = 0;
+  for (let i = 1; i < route.length; i++) {
+    const dt = (Number(route[i].ts) - Number(route[i - 1].ts)) / 1000;
+    if (!(dt > 0 && dt <= 120)) continue;
+    const km = Haversine(route[i - 1], route[i]);
+    const kmh = km / (dt / 3600);
+    if (kmh >= 0.8 && kmh <= 130) moving += dt;
+  }
+  if (!Number.isFinite(moving) || moving <= 0) return 0;
+  return Math.min(Math.round(moving), Math.round(totalSec || moving));
+}
 
 /* Compute per-km splits from a route */
 function computeSplits(route) {
@@ -90,9 +117,11 @@ function elevationProfile(route, maxPoints = 80) {
   return { points: out, totalKm };
 }
 
+const EMPTY_ROUTE = [];
+
 export default function TerraAnalysis({ activity }) {
   const [expanded, setExpanded] = useState(false);
-  const route = activity?.route || [];
+  const route = activity?.route || EMPTY_ROUTE;
   const hasElevation = activity?.hasElevation || route.some(p => p.ele != null);
 
   const splits = useMemo(() => computeSplits(route), [route]);
@@ -118,7 +147,7 @@ export default function TerraAnalysis({ activity }) {
 
   // Stats summary
   const totalTimeSec = activity.durationSec || 0;
-  const movingSec = splits.reduce((s, sp) => s + sp.timeSec, 0);
+  const movingSec = movingTime(route, totalTimeSec);
   const stoppedSec = Math.max(0, totalTimeSec - movingSec);
 
   return (
@@ -131,7 +160,7 @@ export default function TerraAnalysis({ activity }) {
         <span className="ta-title">Analysis</span>
         <span className="ta-summary">
           {splits.length} splits · {hasElevation && `${Math.round(activity.elevationGainM || 0)}m climbed · `}
-          {Math.floor(movingSec / 60)}m moving
+          {fmtClock(movingSec)} moving
         </span>
         <span className={`ta-chevron ${expanded ? 'open' : ''}`}>▾</span>
       </button>
@@ -168,10 +197,10 @@ export default function TerraAnalysis({ activity }) {
           {/* Splits table */}
           <div className="ta-splits">
             <div className="ta-splits-head">
-              <span>KM</span>
-              <span>TIME</span>
-              <span>SPEED</span>
-              {hasElevation && <span>↑ ELEV</span>}
+              <span>km</span>
+              <span>Time</span>
+              <span>Speed</span>
+              {hasElevation && <span>↑ Elev</span>}
             </div>
             {splits.map((s, i) => {
               const prev = splits[i-1];
@@ -195,12 +224,12 @@ export default function TerraAnalysis({ activity }) {
           {/* Moving vs stopped breakdown */}
           <div className="ta-time-breakdown">
             <div className="ta-time-stat">
-              <span className="ta-time-val">{Math.floor(movingSec/60)}m {movingSec%60}s</span>
+              <span className="ta-time-val">{fmtClock(movingSec)}</span>
               <span className="ta-time-label">Moving</span>
             </div>
             {stoppedSec > 30 && (
               <div className="ta-time-stat">
-                <span className="ta-time-val">{Math.floor(stoppedSec/60)}m {stoppedSec%60}s</span>
+                <span className="ta-time-val">{fmtClock(stoppedSec)}</span>
                 <span className="ta-time-label">Stopped</span>
               </div>
             )}

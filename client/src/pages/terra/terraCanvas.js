@@ -1,23 +1,23 @@
 // ─────────────────────────────────────────────────────────────
-// TERRA card renderer — "Strava-style share card".
+// ROAM card renderer - "Strava-style share card".
 // The SAME functions draw the on-screen preview and the exported
 // 1080x1920 PNG, so the download always matches the preview.
 //
 // Composition:
-//   kicker  CYCLING · WED SEP 3           } white text only
+//   kicker  Cycling · Wed, Sep 3          } white text only
 //   big activity title                    } straight & centered
 //   optional caption                      }
 //   hero stats (user-togglable) Distance · Speed · Time
 //   ── REAL map of the user's route ── start (A) & finish (B)
 //      marked, optional pins for max-speed / highest point
 //      (extra stat chips ride the map's top edge)
-//   TERRA (brand bottom centre)
+//   ROAM (brand bottom centre)
 //
-// Backgrounds: map (real map tiles — black OR standard colours) or
+// Backgrounds: map (real map tiles - black OR standard colours) or
 //              photo (user image). Solid-colour backgrounds were
-//              removed from TERRA entirely — a colour is never painted
+//              removed from ROAM entirely - a colour is never painted
 //              on or behind the card. The route is always the user's
-//              own recorded GPS track — nothing is ever faked.
+//              own recorded GPS track - nothing is ever faked.
 // ─────────────────────────────────────────────────────────────
 
 import axios from 'axios';
@@ -26,21 +26,23 @@ import { MODE_META } from './geo';
 export const CARD_W = 1080;
 export const CARD_H = 1920;
 
-/* Where the story card shows its route map (photo mode — direct overlay, no box). */
+/* Where the story card shows its route map (photo mode - direct overlay, no box). */
 export const BAND = { x: 60, y: 1180, w: 960, h: 500, y1: 1680 };
 const BAND_FIT = { x: 88, y: 1208, w: 904, h: 444 };
 /* Full "map" background: tiles cover the ENTIRE card (0,0 → CARD_W,CARD_H).
-   The route is centred in the lower portion so text overlays sit above it. */
-const MAP_FRAME = { x: 0, y: 0, w: CARD_W, h: CARD_H, y1: CARD_H };
+   The route is fitted into the LOWER band - identical to photo mode - so the
+   big hero stats above it never collide with the orange line. Previously the
+   route was fitted to the whole card and ran straight through the stats. */
+const MAP_FRAME = { x: 60, y: 1180, w: CARD_W - 120, h: 500, y1: 1680 };
 
-const FF = '"Plus Jakarta Sans", system-ui, sans-serif';
+const FF = '"Outfit", system-ui, sans-serif';
 const FS = '"Newsreader", Georgia, serif';
 
 /* ── origin / api ───────────────────────────────────────────
    Map tiles + uploaded photos must hit the SAME host the app talks to for
    every other API call (axios.defaults.baseURL). In local dev that is
    http://localhost:5000; behind a same-origin gateway/proxy it is ''.
-   Resolved lazily at call time — App.js sets axios.defaults.baseURL only
+   Resolved lazily at call time - App.js sets axios.defaults.baseURL only
    after these modules finish loading. */
 function mediaOrigin() {
   const raw = (process.env.REACT_APP_API_URL || '').trim();
@@ -55,7 +57,7 @@ function mediaOrigin() {
 
 export function absoluteUrl(u) {
   if (!u) return '';
-  // Data URIs (base64 photos) work as-is in the browser — no URL resolution needed
+  // Data URIs (base64 photos) work as-is in the browser - no URL resolution needed
   if (u.startsWith('data:')) return u;
   if (/^(https?:)?\/\//.test(u)) return u;
   const o = mediaOrigin();
@@ -63,13 +65,13 @@ export function absoluteUrl(u) {
   return `${o}${u.startsWith('/') ? '' : '/'}${u}`;
 }
 
-// Persistence helper — always store the RELATIVE server path (the API only
+// Persistence helper - always store the RELATIVE server path (the API only
 // accepts /uploads/terra/... on its own host). Display uses absoluteUrl().
 // Base64 data URIs are stored as-is (they ARE the image data).
 export function serverPath(u) {
   if (!u) return '';
   const s = String(u).trim();
-  // Data URI — store as-is (this IS the image data, no file to reference)
+  // Data URI - store as-is (this IS the image data, no file to reference)
   if (s.startsWith('data:image/')) return s;
   if (/^https?:\/\//i.test(s)) {
     try { return new URL(s).pathname; } catch { return ''; }
@@ -212,7 +214,7 @@ function fitZoomInfo(pts, box, padFrac = 0.14) {
 }
 
 const SURF = {
-  // Route-track casing colours — warm dark tones that complement the orange route.
+  // Route-track casing colours - warm dark tones that complement the orange route.
   dark: { trackCase: 'rgba(14,8,2,0.82)' },
   normal: { trackCase: 'rgba(30,14,4,0.6)' },
 };
@@ -234,7 +236,7 @@ function canvasFilterSupport() {
  *   kind 'band' → canvas sized to the photo rounded band area
  * The route is zoomed to its frame; start/finish (A/B) and optional stat
  * pins are painted over real roads. Missing tiles leave that spot clear and
- * the route is still drawn on top — no colour is ever filled as a base.
+ * the route is still drawn on top - no colour is ever filled as a base.
  */
 export async function buildMapLayer(route, { style = 'dark', kind = 'full', pins = {} } = {}) {
   const pts = validRoute(route);
@@ -261,22 +263,20 @@ export async function buildMapLayer(route, { style = 'dark', kind = 'full', pins
   cnv.height = H;
   const ctx = cnv.getContext('2d');
 
-  // Fill the ENTIRE canvas with a dark base so there are zero black/gap areas
-  // anywhere on the card — top, sides, corners are all covered.
-  ctx.fillStyle = isDark ? '#0a0e0b' : '#152019';
+  // Base fill behind the tiles. Dark cards get near-black; standard cards get
+  // a light paper tone (this used to be dark green - light-map exports showed
+  // a dark rectangle wherever a tile was missing).
+  ctx.fillStyle = isDark ? '#0a0e0b' : '#dfe8d9';
   ctx.fillRect(0, 0, W, H);
 
-  const sfc = SURF[styleKey] || SURF.dark;
-  // NOTE: no colour is painted on this canvas before the tiles — the map is
-  // drawn purely from real map tiles (the user's request: nothing dyed black
-  // behind/over the map). If a tile is missing that spot stays clear and the
-  // route is still drawn on top.
+  // Base fill only shows behind any tiles that fail to load; real map tiles
+  // are drawn on top of it and the route is drawn last.
   if (invert) ctx.filter = 'grayscale(1) invert(1)'; // OSM tiles below become the black map
   if (pts.length < 2) { ctx.filter = 'none'; return cnv; }
 
   const { Z, center } = fitZoomInfo(pts, box);
   const zc = Math.min(19, Math.ceil(Z));
-  const zs = Math.pow(2, Z - zc); // <=1 — how much of a zc-tile fits one zoom-Z pixel
+  const zs = Math.pow(2, Z - zc); // <=1 - how much of a zc-tile fits one zoom-Z pixel
   // Centre the route in the lower 60% of the card so text overlays cleanly above
   const Px = box.x + box.w / 2;
   const Py = box.y + box.h * 0.60;
@@ -287,33 +287,32 @@ export async function buildMapLayer(route, { style = 'dark', kind = 'full', pins
   ];
 
   // Fetch every zc-tile the canvas touches, drawing each as it arrives.
+  // IMPORTANT: the route centre is pinned at (Px, Py) - i.e. BELOW the canvas
+  // middle - so the tile range must be computed from that anchor, not from
+  // W/2,H/2. Using W/2,H/2 left a black band across the top of the card.
   const tw = 256 * zs; // drawn tile size (px)
   const colZc = lng2x(center.lng, zc) / 256;
   const rowZc = lat2y(center.lat, zc) / 256;
-  const halfCols = W / tw / 2 + 1;
-  const halfRows = H / tw / 2 + 1;
-  const col0 = Math.max(0, Math.floor(colZc - halfCols));
-  const col1 = Math.min((1 << zc) - 1, Math.ceil(colZc + halfCols));
-  const row0 = Math.max(0, Math.floor(rowZc - halfRows));
-  const row1 = Math.min((1 << zc) - 1, Math.ceil(rowZc + halfRows));
+  const col0 = Math.max(0, Math.floor(colZc - Px / tw) - 1);
+  const col1 = Math.min((1 << zc) - 1, Math.ceil(colZc + (W - Px) / tw) + 1);
+  const row0 = Math.max(0, Math.floor(rowZc - Py / tw) - 1);
+  const row1 = Math.min((1 << zc) - 1, Math.ceil(rowZc + (H - Py) / tw) + 1);
 
-  const started = Date.now();
   const paint = [];
   let painted = 0; // how many tiles actually painted (0 ⇒ tiles unreachable)
-  let sealed = false; // set once we move on to the route — late tiles skip
+  let sealed = false; // set once we move on to the route - late tiles skip
+  const drawTile = (col, row) => fetchTile(zc, col, row, reqStyle)
+    .then((img) => {
+      if (sealed) return;
+      const tx = col * tw - lng2x(center.lng, Z) + Px;
+      const ty = row * tw - lat2y(center.lat, Z) + Py;
+      ctx.drawImage(img, tx, ty, tw, tw);
+      painted += 1;
+    })
+    .catch(() => { /* tile optional - never throw a whole map for one tile */ });
   for (let row = row0; row <= row1; row++) {
     for (let col = col0; col <= col1; col++) {
-      paint.push(
-        fetchTile(zc, col, row, reqStyle)
-          .then((img) => {
-            if (sealed) return;
-            const tx = col * tw - lng2x(center.lng, Z) + Px;
-            const ty = row * tw - lat2y(center.lat, Z) + Py;
-            ctx.drawImage(img, tx, ty, tw, tw);
-            painted += 1;
-          })
-          .catch(() => { /* tile optional — never throw a whole map for one tile */ })
-      );
+      paint.push(drawTile(col, row));
     }
   }
   // Wait for all tiles, but never more than ~7s: paint the card (with whatever
@@ -323,17 +322,14 @@ export async function buildMapLayer(route, { style = 'dark', kind = 'full', pins
   cnv.tileCount = painted; // exposed so the editor can warn when tiles failed
   // stop inverting before we draw the route & markers (they must keep their colours)
   if (invert) ctx.filter = 'none';
-  if (typeof console !== 'undefined' && Date.now() - started > 1200) {
-    console.log(`[terra] ${kind}/${style} map: ${paint.length} tiles in ${Date.now() - started}ms`);
-  }
 
   // The user's real route over the real roads.
-  paintTrack(ctx, pts.map(toPx), sfc);
+  paintTrack(ctx, pts.map(toPx), 1);
   paintMarkers(ctx, pts, toPx, pins);
   return cnv;
 }
 
-function paintTrack(ctx, mapPts) {
+function paintTrack(ctx, mapPts, scale = 1) {
   if (!mapPts || mapPts.length < 2) return;
   ctx.save();
   ctx.lineJoin = 'round';
@@ -343,29 +339,32 @@ function paintTrack(ctx, mapPts) {
     mapPts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
   };
   // ── Strava-premium route line: 3 passes, no casing clutter ──
-  // 1) Wide soft glow — the orange "neon" halo that lifts the line off the map.
+  // All widths are multiplied by `scale` so the small on-screen preview and
+  // the 1080×1920 export draw an identical line (the preview used to show a
+  // much fatter route than the exported PNG).
+  // 1) Wide soft glow - the orange "neon" halo that lifts the line off the map.
   //    Drawn first so the next passes sit on top of it.
   ctx.shadowColor = 'rgba(252,76,2,0.85)';
-  ctx.shadowBlur = 28;
+  ctx.shadowBlur = 28 * scale;
   trace();
   ctx.strokeStyle = 'rgba(252,76,2,0.35)';
-  ctx.lineWidth = 18;
+  ctx.lineWidth = 18 * scale;
   ctx.stroke();
-  // 2) Main solid orange — Strava signature #FC4C02, thick and confident
+  // 2) Main solid orange - Strava signature #FC4C02, thick and confident
   ctx.shadowBlur = 0;
   trace();
   ctx.strokeStyle = '#fc4c02';
-  ctx.lineWidth = 11;
+  ctx.lineWidth = 11 * scale;
   ctx.stroke();
-  // 3) Inner highlight — a thin lighter core that gives the line a glossy 3D feel
+  // 3) Inner highlight - a thin lighter core that gives the line a glossy 3D feel
   trace();
   ctx.strokeStyle = 'rgba(255,210,180,0.9)';
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2.5 * scale;
   ctx.stroke();
   ctx.restore();
 }
 
-/* Start (A) and finish (B) discs — only used if explicitly requested;
+/* Start (A) and finish (B) discs - only used if explicitly requested;
    the default card now draws a clean route without letter markers. */
 function paintMarkers(ctx, routePts, toPx, pins) {
   const n = routePts.length;
@@ -386,7 +385,7 @@ function paintMarkers(ctx, routePts, toPx, pins) {
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
   };
-  // Start / finish dots — subtle, no letters (orange reserved for route line only)
+  // Start / finish dots - subtle, no letters (orange reserved for route line only)
   const [sx, sy] = toPx(routePts[0]);
   ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2);
   ctx.fillStyle = '#16a34a'; ctx.fill();
@@ -394,7 +393,7 @@ function paintMarkers(ctx, routePts, toPx, pins) {
 
   const [ex, ey] = toPx(routePts[n - 1]);
   ctx.beginPath(); ctx.arc(ex, ey, 8, 0, Math.PI * 2);
-  ctx.fillStyle = '#eab308'; ctx.fill();
+  ctx.fillStyle = '#fb923c'; ctx.fill();
   ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke();
 
   if (pins.enableMax && Number(pins.maxSpeedKmh) > 0 && profile.maxIdx >= 0) dot(profile.maxIdx, '#e11d48');
@@ -435,17 +434,6 @@ function drawCover(ctx, img, W, H) {
   if (ir > cr) { sh = H; sw = H * ir; } else { sw = W; sh = W / ir; }
   ctx.drawImage(img, (W - sw) / 2, (H - sh) / 2, sw, sh);
 }
-function roundRectPath(ctx, x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
 /* value formatting */
 function distValue(km) {
   if (!Number.isFinite(km)) return '0.00';
@@ -457,7 +445,7 @@ function durationWord(sec) {
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
   if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
-  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  if (m > 0) return `${m}m`;
   return `${s}s`;
 }
 
@@ -472,7 +460,7 @@ export function enabledStats(activity) {
 
 /**
  * MAIN renderer. view: { bg, mapStyle, title, caption, mapLayer, bandLayer,
- * img, stats } — draws the card at `canvas` resolution.
+ * img, stats } - draws the card at `canvas` resolution.
  */
 export async function renderStory(canvas, activity, view) {
   const ctx = canvas.getContext('2d');
@@ -480,7 +468,7 @@ export async function renderStory(canvas, activity, view) {
   const H = canvas.height;
   const S = W / CARD_W;
 
-  // Solid-colour cards were removed from TERRA entirely: any legacy 'black' or
+  // Solid-colour cards were removed from ROAM entirely: any legacy 'black' or
   // 'color' background reads as the plain map card, so a solid colour can never
   // be painted on (or behind) the card again. Only 'map' and 'photo' remain.
   const rawBg = view.bg || activity.bg || 'map';
@@ -492,16 +480,32 @@ export async function renderStory(canvas, activity, view) {
   const hasMax = Number(activity.maxSpeedKmh) > 0;
   const hasEle = !!activity.hasElevation;
   // Card map colour: 'dark' (black) or 'normal' (standard colours). Legacy
-  // 'light' values (a near-white experiment) read as 'normal' — never white.
+  // 'light' values (a near-white experiment) read as 'normal' - never white.
   const rawStyle = (view.mapStyle || activity.mapStyle) || 'dark';
   const cardMapStyle = rawStyle === 'light' ? 'normal' : (rawStyle === 'dark' ? 'dark' : 'normal');
-  // Always white text — premium Strava style, works on dark map, light map, and photos
+  // Always white text - premium Strava style, works on dark map, light map, and photos
   const ink = { main: '#ffffff', soft: 'rgba(255,255,255,0.92)', softer: 'rgba(255,255,255,0.65)', shadow: 'rgba(0,0,0,0.85)' };
 
-  /* ── background ── */
+  /* ── background ──
+     Start with an opaque wash so a missing map layer or a failed photo can
+     never produce a transparent (ghosted) export. The map/photo is drawn on
+     top of it. */
+  ctx.clearRect(0, 0, W, H);
+  const baseG = ctx.createLinearGradient(0, 0, 0, H);
+  baseG.addColorStop(0, '#141d17');
+  baseG.addColorStop(1, '#070b09');
+  ctx.fillStyle = baseG;
+  ctx.fillRect(0, 0, W, H);
+
   if (bg === 'map' && view.mapLayer) {
     ctx.drawImage(view.mapLayer, 0, 0, W, H);
-    // Cinematic vignette — darker edges only, no boxes
+    // The standard (light) map is bright; a soft neutral veil keeps the fixed
+    // white type readable everywhere without turning the card into a dark map.
+    if (cardMapStyle === 'normal') {
+      ctx.fillStyle = 'rgba(12,18,14,0.22)';
+      ctx.fillRect(0, 0, W, H);
+    }
+    // Cinematic vignette - darker edges only, no boxes
     ctx.save();
     const vig = ctx.createRadialGradient(W / 2, H * 0.5, W * 0.35, W / 2, H * 0.5, W * 0.9);
     vig.addColorStop(0, 'rgba(0,0,0,0)');
@@ -509,14 +513,14 @@ export async function renderStory(canvas, activity, view) {
     vig.addColorStop(1, 'rgba(0,0,0,0.55)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
-    // Top scrim — only for text legibility, fades smoothly
+    // Top scrim - only for text legibility, fades smoothly
     const topG = ctx.createLinearGradient(0, 0, 0, H * 0.45);
     topG.addColorStop(0, 'rgba(0,0,0,0.65)');
     topG.addColorStop(0.6, 'rgba(0,0,0,0.18)');
     topG.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = topG;
     ctx.fillRect(0, 0, W, H * 0.45);
-    // Bottom scrim — fades up for the TERRA wordmark
+    // Bottom scrim - fades up for the ROAM wordmark
     const btmG = ctx.createLinearGradient(0, H * 0.82, 0, H);
     btmG.addColorStop(0, 'rgba(0,0,0,0)');
     btmG.addColorStop(0.6, 'rgba(0,0,0,0.25)');
@@ -526,7 +530,7 @@ export async function renderStory(canvas, activity, view) {
     ctx.restore();
   } else if (bg === 'photo' && view.img) {
     drawCover(ctx, view.img, W, H);
-    // Photo scrim — top for text, bottom for brand, transparent in middle so the
+    // Photo scrim - top for text, bottom for brand, transparent in middle so the
     // photo and route remain the visual hero (no overall darkening).
     ctx.save();
     const topG = ctx.createLinearGradient(0, 0, 0, H * 0.45);
@@ -553,42 +557,42 @@ export async function renderStory(canvas, activity, view) {
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  // Soft drop shadow used on all floating text — keeps it readable over any background
+  // Soft drop shadow used on all floating text - keeps it readable over any background
   // without ever drawing a box, pill, or panel behind it.
-  const txt = (sizePx, weight, family, color, blur = 18) => {
+  const txt = (sizePx, weight, family, color, blur = 10) => {
     ctx.font = `${weight} ${Math.round(sizePx)}px ${family}`;
     ctx.fillStyle = color;
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
     ctx.shadowBlur = blur * S;
-    ctx.shadowOffsetY = 2 * S;
+    ctx.shadowOffsetY = 1.5 * S;
   };
 
-  /* ── kicker — clean uppercase text, no pill, no box ── */
-  const kicker = `${(activity.mode || mode.label).toUpperCase()} · ${dayLabel(activity.startTime)}`;
+  /* ── kicker - sentence-case label, no pill, no box ── */
+  const kicker = `${mode.label || 'Activity'} · ${dayLabel(activity.startTime)}`;
   txt(22 * S, 700, FF, 'rgba(255,255,255,0.78)');
-  drawSpaced(ctx, kicker, W / 2, 170 * S, 5 * S);
+  drawSpaced(ctx, kicker, W / 2, 170 * S, 1.5 * S);
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
-  /* ── title — big elegant serif, just text with a shadow ── */
+  /* ── title - big elegant serif, just text with a shadow ── */
   ctx.font = `800 ${Math.round(76 * S)}px ${FS}`;
   const tLines = wrapLines(ctx, title, W - 220 * S, 2);
   let headerEnd = 290 * S + (tLines.length - 1) * 94 * S;
   ctx.fillStyle = ink.main;
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
-  ctx.shadowBlur = 28 * S;
-  ctx.shadowOffsetY = 3 * S;
+  ctx.shadowBlur = 14 * S;
+  ctx.shadowOffsetY = 2 * S;
   tLines.forEach((ln, i) => ctx.fillText(ln, W / 2, 290 * S + i * 94 * S));
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
-  /* ── caption — soft white serif, just text ── */
+  /* ── caption - soft white serif, just text ── */
   if (caption) {
     ctx.font = `500 ${Math.round(40 * S)}px ${FS}`;
     ctx.fillStyle = ink.soft;
     const cLines = wrapLines(ctx, caption, W - 260 * S, 2);
     const c0 = headerEnd + 90 * S;
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
-    ctx.shadowBlur = 18 * S;
-    ctx.shadowOffsetY = 2 * S;
+    ctx.shadowBlur = 10 * S;
+    ctx.shadowOffsetY = 1.5 * S;
     cLines.forEach((ln, i) => ctx.fillText(ln, W / 2, c0 + i * 58 * S));
     ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
     headerEnd = c0 + (cLines.length - 1) * 58 * S;
@@ -599,8 +603,8 @@ export async function renderStory(canvas, activity, view) {
      stats line at y=1185 has clean breathing room below them. */
   const heroBottomCard = bg === 'map' ? 1130 : BAND.y - 160;
 
-  /* ── hero stat rows — Distance · Speed · Time, floating text only ──
-     Strava pattern: tiny uppercase label, then a HUGE bold value below it.
+  /* ── hero stat rows - Distance · Speed · Time, floating text only ──
+     Label, then a HUGE bold value below it.
      Layout math (in CARD units, scaled by S):
        label baseline at y0            (font 20px → ascender ~15px)
        value baseline at y0 + lvGap   (font vSize → ascender ~0.72·vSize)
@@ -610,9 +614,9 @@ export async function renderStory(canvas, activity, view) {
      label ascender (15) + visual gap. With vSize=92: pitch ≥ 90+23+15+20 = 148.
      We use 180 so consecutive rows never touch. */
   const HERO = {
-    distance: { label: 'DISTANCE', value: `${distValue(Number(activity.distanceKm) || 0)}`, unit: 'km' },
-    time: { label: 'TIME', value: durationWord(Number(activity.durationSec) || 0), unit: '' },
-    avgSpeed: { label: 'SPEED', value: Number(activity.avgSpeedKmh) > 0 ? `${Number(activity.avgSpeedKmh).toFixed(1)}` : '—', unit: Number(activity.avgSpeedKmh) > 0 ? 'km/h' : '' },
+    distance: { label: 'Distance', value: `${distValue(Number(activity.distanceKm) || 0)}`, unit: 'km' },
+    time: { label: 'Time', value: durationWord(Number(activity.durationSec) || 0), unit: '' },
+    avgSpeed: { label: 'Speed', value: Number(activity.avgSpeedKmh) > 0 ? `${Number(activity.avgSpeedKmh).toFixed(1)}` : '-', unit: Number(activity.avgSpeedKmh) > 0 ? 'km/h' : '' },
   };
   const heroRows = stats.filter((k) => HERO[k]).map((k) => ({ key: k, ...HERO[k] }));
 
@@ -635,15 +639,15 @@ export async function renderStory(canvas, activity, view) {
 
     heroRows.forEach((r, i) => {
       const y0 = startY + i * pitch;
-      // Tiny uppercase label — soft white, wide letter-spacing (Strava pattern)
-      ctx.font = `700 ${Math.round(20 * S * scale)}px ${FF}`;
-      ctx.fillStyle = 'rgba(255,255,255,0.62)';
-      ctx.shadowColor = 'rgba(0,0,0,0.55)';
-      ctx.shadowBlur = 12 * S;
-      ctx.shadowOffsetY = 2 * S;
-      drawSpaced(ctx, r.label, W / 2, y0, 8 * S * scale);
+      // Small label - soft white, light tracking
+      ctx.font = `600 ${Math.round(22 * S * scale)}px ${FF}`;
+      ctx.fillStyle = 'rgba(255,255,255,0.78)';
+      ctx.shadowColor = 'rgba(0,0,0,0.6)';
+      ctx.shadowBlur = 8 * S;
+      ctx.shadowOffsetY = 1.5 * S;
+      drawSpaced(ctx, r.label, W / 2, y0, 1.5 * S * scale);
 
-      // Huge bold value — the hero of each row (92px is big but doesn't crash into the label)
+      // Huge bold value - the hero of each row (92px is big but doesn't crash into the label)
       let vSize = 92 * S * scale;
       ctx.font = `800 ${Math.round(vSize)}px ${FS}`;
       const cap = W - 220 * S;
@@ -651,8 +655,8 @@ export async function renderStory(canvas, activity, view) {
       if (vw > cap) { vSize = (vSize * cap) / vw; ctx.font = `800 ${Math.round(vSize)}px ${FS}`; }
       ctx.fillStyle = ink.main;
       ctx.shadowColor = 'rgba(0,0,0,0.65)';
-      ctx.shadowBlur = 28 * S;
-      ctx.shadowOffsetY = 4 * S;
+      ctx.shadowBlur = 14 * S;
+      ctx.shadowOffsetY = 2 * S;
 
       // If there's a unit, render value + unit inline (value big, unit small)
       if (r.unit) {
@@ -679,22 +683,21 @@ export async function renderStory(canvas, activity, view) {
     });
   }
 
-  /* ── secondary stat row (MAX / ELEV / ECO) — floating text, separated by dots
-     Like Strava's secondary stats line:  42.8 MAX · 612m ELEV · 87 ECO
-     Fixed at y=1185 — well below the hero block (which ends by ~1140) and
-     above the route map area, so nothing ever overlaps it. */
+  /* ── secondary stat row (Max speed / Elevation / Eco) - floating text, separated by dots
+     e.g.  42.8 km/h Max speed · 612 m Elevation · 87 Eco score
+     Fixed just above the route band, so nothing ever overlaps it. */
   const secondaryStats = [];
-  if (stats.includes('maxSpeed') && hasMax) secondaryStats.push({ label: 'MAX', value: `${Number(activity.maxSpeedKmh).toFixed(1)} km/h` });
-  if (stats.includes('elevation') && hasEle) secondaryStats.push({ label: 'ELEV', value: `${Math.round(Number(activity.elevationGainM) || 0)} m` });
-  if (stats.includes('eco')) secondaryStats.push({ label: 'ECO', value: `${Math.round(Number(activity.ecoScore) || 0)}` });
+  if (stats.includes('maxSpeed') && hasMax) secondaryStats.push({ label: 'Max speed', value: `${Number(activity.maxSpeedKmh).toFixed(1)} km/h` });
+  if (stats.includes('elevation') && hasEle) secondaryStats.push({ label: 'Elevation', value: `${Math.round(Number(activity.elevationGainM) || 0)} m` });
+  if (stats.includes('eco')) secondaryStats.push({ label: 'Eco score', value: `${Math.round(Number(activity.ecoScore) || 0)}` });
 
   if (secondaryStats.length) {
-    const secY = (bg === 'map' ? 1185 : BAND.y - 24) * S;
+    const secY = (BAND.y - 24) * S;
     ctx.font = `600 ${Math.round(22 * S)}px ${FF}`;
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.shadowColor = 'rgba(0,0,0,0.6)';
-    ctx.shadowBlur = 16 * S;
-    ctx.shadowOffsetY = 2 * S;
+    ctx.shadowBlur = 10 * S;
+    ctx.shadowOffsetY = 1.5 * S;
     // Build "value LABEL · value LABEL · value LABEL" string, render centered
     const parts = secondaryStats.map((s) => `${s.value} ${s.label}`);
     const joined = parts.join('   ·   ');
@@ -718,7 +721,7 @@ export async function renderStory(canvas, activity, view) {
       ctx.fillRect(0, (BAND.y - 70) * S, W, (BAND.h + 140) * S);
       ctx.restore();
 
-      // Map route coords directly into the band area — no map tiles at all
+      // Map route coords directly into the band area - no map tiles at all
       const b = routeBounds(pts);
       const padFrac = 0.06; // minimal padding so route fills the area
       const bw = BAND.w * (1 - padFrac);
@@ -737,11 +740,11 @@ export async function renderStory(canvas, activity, view) {
         (cx * S) + (p.lng - midLng) * cosLat * scale,
         (cy * S) - (p.lat - midLat) * scale,
       ];
-      paintTrack(ctx, pts.map(toPx));
+      paintTrack(ctx, pts.map(toPx), S);
     }
   }
 
-  /* bottom — TERRA wordmark only, no gold lines, no leaf dot.
+  /* bottom - ROAM wordmark only, no gold lines, no leaf dot.
      Just clean typography with a soft shadow, sitting on the bottom scrim. */
   ctx.font = `700 ${Math.round(13 * S)}px ${FF}`;
   ctx.fillStyle = 'rgba(255,255,255,0.38)';
@@ -752,15 +755,15 @@ export async function renderStory(canvas, activity, view) {
   ctx.font = `800 ${Math.round(48 * S)}px ${FF}`;
   ctx.fillStyle = 'rgba(255,255,255,0.96)';
   ctx.shadowColor = 'rgba(0,0,0,0.7)';
-  ctx.shadowBlur = 26 * S;
-  ctx.shadowOffsetY = 3 * S;
-  drawSpaced(ctx, 'TERRA', W / 2, 1890 * S, 18 * S);
+  ctx.shadowBlur = 12 * S;
+  ctx.shadowOffsetY = 2 * S;
+  drawSpaced(ctx, 'ROAM', W / 2, 1890 * S, 18 * S);
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 }
 
 function dayLabel(iso) {
   try {
-    return new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase();
+    return new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   } catch { return ''; }
 }
 
@@ -774,11 +777,11 @@ export function createCardCanvas(w = CARD_W, h = CARD_H) {
 export async function ensureFonts() {
   try {
     if (!document.fonts || typeof document.fonts.load !== 'function') return;
-    const probe = 'TERRA 0123456789 Morning Ride km/h';
+    const probe = 'ROAM 0123456789 Morning Ride km/h';
     await Promise.all([
-      document.fonts.load('800 60px "Plus Jakarta Sans"', probe),
+      document.fonts.load('800 60px "Outfit"', probe),
       document.fonts.load('800 60px "Newsreader"', probe),
-      document.fonts.load('700 30px "Plus Jakarta Sans"', probe),
+      document.fonts.load('700 30px "Outfit"', probe),
     ]);
     await document.fonts.ready;
   } catch { /* fonts are optional */ }

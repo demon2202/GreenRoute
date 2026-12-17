@@ -610,8 +610,7 @@ select {
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.01em;
 }
 
 .form-hint {
@@ -1014,8 +1013,7 @@ select {
   font-weight: 600;
   color: var(--text-secondary);
   margin-bottom: 0.5rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.01em;
 }
 
 .input-field {
@@ -1547,8 +1545,7 @@ thead th {
   font-size: 0.75rem;
   font-weight: 700;
   color: var(--text-light);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.01em;
   background: var(--bg-primary);
   border-bottom: 1px solid var(--border-color);
   white-space: nowrap;

@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import TerraMapView from './TerraMapView';
 import { MODE_META, haversineKm, fmtClock, fmtDist, defaultTitle } from './geo';
 import { DEMO } from './constants';
 import { TerraIcon } from './Icons';
 
-const TOP_SPEED = { cycling: 75, running: 30, walking: 18, driving: 240 };
+const TOP_SPEED = { cycling: 75, walkrun: 30 };
 const MIN_MOVE_KM = 0.004;
-const MAX_ACC = 140; // metres — ignore obviously bad fixes
+const MAX_ACC = 140; // metres - ignore obviously bad fixes
 const WATCH_OPTS = { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 };
 
 export default function TerraRecord({ initialMode, onSaved, onCancel }) {
@@ -21,7 +21,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
   const [avgKmh, setAvgKmh] = useState(0);
   const [saving, setSaving] = useState(false);
   const [simOn, setSimOn] = useState(DEMO.enabled());
-  const [pts, setPts] = useState(0); // re-render trigger for point count
+  const [, setPts] = useState(0); // re-render trigger for point count
 
   const trackRef = useRef([]);
   const watchRef = useRef(null);
@@ -36,14 +36,12 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
   const finishedRef = useRef(false);
 
   const modeMeta = MODE_META[mode];
-  // Refresh the on-map track (down-sampled) as recording progresses.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const mapPts = useMemo(() => {
+  const mapPts = (() => {
     const t = trackRef.current;
     if (t.length < 250) return t.slice();
     const step = Math.ceil(t.length / 500);
     return t.filter((_, i) => i % step === 0 || i === t.length - 1);
-  }, [elapsed, distKm, pts]);
+  })();
 
   const stopWatch = useCallback(() => {
     if (watchRef.current !== null && watchRef.current !== undefined) {
@@ -68,7 +66,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
     if (!startAtRef.current) {
       startAtRef.current = now;
       setGps('tracking');
-      setGpsMsg('Recording — move to draw your route');
+      setGpsMsg('Recording - move to draw your route');
     }
 
     const last = lastRef.current;
@@ -77,7 +75,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
       const seg = haversineKm(last.lat, last.lng, lat, lng);
       const dtHours = dtSec / 3600;
       const plausible = dtHours * (TOP_SPEED[mode] || 75) + 0.25;
-      if (seg > plausible && dtSec > 0) return; // teleport spike — ignore fix
+      if (seg > plausible && dtSec > 0) return; // teleport spike - ignore fix
       if (seg >= MIN_MOVE_KM) {
         distRef.current += seg;
         // live speed estimate (fallback when hardware speed missing)
@@ -103,7 +101,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
 
   const onPos = useCallback((pos) => {
     setGps('tracking');
-    setGpsMsg('Recording — move to draw your route');
+    setGpsMsg('Recording - move to draw your route');
     acceptPoint({
       lat: pos.coords.latitude,
       lng: pos.coords.longitude,
@@ -147,11 +145,11 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
     let i = 0;
     const base = Date.now();
     setGps('tracking');
-    setGpsMsg('DEMO ride — simulated GPS points (QA only)');
+    setGpsMsg('DEMO ride - simulated GPS points (QA only)');
     setSimOn(true);
     const step = () => {
       if (finishedRef.current) return;
-      if (i >= ptsArr.length) { clearInterval(simTimerRef.current); simTimerRef.current = null; setGps('waiting'); setGpsMsg('Demo route finished — tap FINISH'); return; }
+      if (i >= ptsArr.length) { clearInterval(simTimerRef.current); simTimerRef.current = null; setGps('waiting'); setGpsMsg('Demo route finished - tap FINISH'); return; }
       const pt = ptsArr[i];
       // 1.3 s per point, slight jitter
       const j = i % 3 === 0 ? 0.00002 * Math.sin(i) : 0;
@@ -175,7 +173,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
       setAvgKmh(hours > 0 ? Math.min(Math.round((distRef.current / hours) * 10) / 10, cap) : 0);
     }, 500);
     return () => { if (tickRef.current) clearInterval(tickRef.current); };
-  }, [paused]);
+  }, [paused, mode]);
 
   const togglePause = () => {
     if (paused) {
@@ -188,7 +186,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
       stopWatch(); stopSim();
       pausedAtRef.current = Date.now();
       setPaused(true);
-      setGpsMsg('Paused — route & timer are frozen');
+      setGpsMsg('Paused - route & timer are frozen');
     }
   };
 
@@ -196,7 +194,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
     if (saving) return;
     const track = trackRef.current;
     if (track.length < 2) {
-      setGpsMsg('Move a little first — at least two GPS points are needed.');
+      setGpsMsg('Move a little first - at least two GPS points are needed.');
       return;
     }
     setSaving(true);
@@ -214,7 +212,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
         mode,
         title: defaultTitle(mode, new Date(started)),
         caption: '',
-        bg: 'map', // route-map card is the default TERRA background
+        bg: 'map', // route-map card is the default ROAM background
         startTime: startISO,
         endTime: endISO,
         route: track.map((p) => ({ lat: Number(p.lat.toFixed(7)), lng: Number(p.lng.toFixed(7)), ele: p.ele, ts: p.ts })),
@@ -255,7 +253,7 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
                 <div className="rec-mode">
                   <i style={{ width: 9, height: 9, borderRadius: '50%', background: modeMeta.color, display: 'inline-block', marginRight: 8 }} />
                   {modeMeta.label}
-                  <span className={`rec-state ${paused ? 'paused' : 'live'}`}>{paused ? 'PAUSED' : 'RECORDING'}</span>
+                  <span className={`rec-state ${paused ? 'paused' : 'live'}`}>{paused ? 'Paused' : 'Recording'}</span>
                 </div>
                 <div className={`rec-status ${gpsTone}`}>{gpsMsg}</div>
               </div>
@@ -304,13 +302,13 @@ export default function TerraRecord({ initialMode, onSaved, onCancel }) {
                 onClick={togglePause}
                 title={paused ? 'Resume' : 'Pause'}
               >
-                {paused ? <TerraIcon name="play" size={22} /> : <><span className="pause-bar" /><span style={{ fontSize: 10 }}>PAUSE</span></>}
+                {paused ? <TerraIcon name="play" size={22} /> : <><span className="pause-bar" /><span style={{ fontSize: 11 }}>Pause</span></>}
               </button>
               <button className="round-btn finish" onClick={finish} disabled={saving} title="Finish trip">
-                {saving ? 'SAVING' : <><TerraIcon name="stop" size={22} /><span style={{ fontSize: 11 }}>FINISH</span></>}
+                {saving ? 'Saving' : <><TerraIcon name="stop" size={22} /><span style={{ fontSize: 11 }}>Finish</span></>}
               </button>
             </div>
-            <div className="rec-hint">Finish saves this journey and opens your TERRA story.</div>
+            <div className="rec-hint">Finish saves this journey and opens your ROAM story.</div>
             <div className="rec-map-credit">Map data © OpenStreetMap contributors</div>
           </div>
         </div>

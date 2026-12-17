@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 
 /**
- * StartupLoader — handles the initial auth/bootstrap flow.
+ * StartupLoader - handles the initial auth/bootstrap flow.
  * Adds proper error state + retry button when the backend is unreachable
  * (previously: silent 10s timeout → blank fallthrough to Login).
  */
@@ -29,7 +29,7 @@ export default function StartupLoader({ onComplete }) {
         }
       }, 6000);
 
-      // Hard timeout at 10s — surface as a retryable error instead of
+      // Hard timeout at 10s - surface as a retryable error instead of
       // silently dropping through to the login screen.
       maxTimer = setTimeout(() => {
         if (!cancelled && !finishedRef.current) {
@@ -85,7 +85,7 @@ export default function StartupLoader({ onComplete }) {
               return;
             }
           } catch {
-            // Not authenticated — fall through to onComplete(null) below
+            // Not authenticated - fall through to onComplete(null) below
           }
         }
       } finally {
@@ -159,7 +159,7 @@ export default function StartupLoader({ onComplete }) {
 
         {elapsed >= 6 && (
           <div style={S.slowHint}>
-            Taking longer than usual — still trying…
+            Taking longer than usual - still trying…
           </div>
         )}
 
@@ -188,7 +188,7 @@ const S = {
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 9999,
-    fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
+    fontFamily: "'Outfit', -apple-system, sans-serif",
   },
   card: {
     display: 'flex',
@@ -248,8 +248,7 @@ const S = {
     fontSize: '0.82rem',
     fontWeight: 600,
     color: 'var(--text-secondary, #5F7163)',
-    letterSpacing: '0.04em',
-    textTransform: 'uppercase',
+    letterSpacing: '0.01em',
   },
   slowHint: {
     fontSize: '0.85rem',
@@ -283,7 +282,7 @@ const S = {
     border: 'none',
     background: 'linear-gradient(135deg, #4A7C59 0%, #3B6647 100%)',
     color: '#fff',
-    fontFamily: "'Plus Jakarta Sans', sans-serif",
+    fontFamily: "'Outfit', sans-serif",
     fontWeight: 700,
     fontSize: '0.95rem',
     cursor: 'pointer',

@@ -348,7 +348,7 @@ const ElevationProfile = ({ data, color='var(--primary, #4A7C59)' }) => {
   return (
     <div style={{padding:'12px 0 0',background:'transparent',borderTop:'1px solid var(--border-color)',marginTop:12}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-        <span style={{fontSize:'0.56rem',fontWeight:600,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'0.08em'}}>Elevation</span>
+        <span style={{fontSize:'0.68rem',fontWeight:600,color:'var(--text-muted)',letterSpacing:'0.01em'}}>Elevation</span>
         <div style={{display:'flex',gap:12}}>
           <span style={{fontSize:'0.66rem',color:'var(--text-secondary)',fontWeight:500}}>↑ {Math.round(totalGain)} m</span>
           <span style={{fontSize:'0.66rem',color:'var(--text-secondary)',fontWeight:500}}>↓ {Math.round(totalLoss)} m</span>
@@ -484,9 +484,8 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
           flex-shrink: 0;
         }
         .nav-hud-arr-lbl {
-          font-size: 0.62rem;
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
+          font-size: 0.68rem;
+          letter-spacing: 0.02em;
           color: rgba(255, 255, 255, 0.6);
           font-weight: 800;
           line-height: 1;
@@ -682,8 +681,7 @@ const NavTurnCard = ({ step, nextStep, stepIndex, isNavigating, progress, totalS
           font-size: 0.68rem;
           font-weight: 600;
           color: var(--primary, #4A7C59);
-          text-transform: uppercase;
-          letter-spacing: 0.09em;
+          letter-spacing: 0.02em;
           margin-bottom: 3px;
           line-height: 1;
         }
@@ -960,7 +958,7 @@ const EcoReport = ({ history, goal, onClose }) => {
           <div style={{position:'relative',zIndex:1}}>
             <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:16}}>
               <div>
-                <div style={{fontSize:11,color:'rgba(167,243,208,0.7)',fontWeight:700,textTransform:'uppercase',letterSpacing:'0.1em',marginBottom:4}}>Monthly Report</div>
+                <div style={{fontSize:11,color:'rgba(167,243,208,0.7)',fontWeight:700,letterSpacing:'0.01em',marginBottom:4}}>Monthly Report</div>
                 <div style={{fontSize:'1.6rem',fontWeight:800,color:'#fff',letterSpacing:'-0.03em'}}>Eco Impact Summary</div>
               </div>
               <div style={{textAlign:'center'}}>
@@ -976,7 +974,7 @@ const EcoReport = ({ history, goal, onClose }) => {
               ].map((s,i)=>(
                 <div key={i} style={{background:'rgba(255,255,255,0.08)',borderRadius:14,padding:'12px 10px',textAlign:'center',border:'1px solid rgba(255,255,255,0.1)'}}>
                   <div style={{fontSize:'1.4rem',fontWeight:800,color:s.col,letterSpacing:'-0.03em',lineHeight:1}}>{s.val}</div>
-                  <div style={{fontSize:10,color:'rgba(167,243,208,0.65)',marginTop:3,textTransform:'uppercase',letterSpacing:'0.06em'}}>{s.lbl}</div>
+                  <div style={{fontSize:11,color:'rgba(167,243,208,0.65)',marginTop:3,letterSpacing:'0.01em'}}>{s.lbl}</div>
                 </div>
               ))}
             </div>
@@ -1006,7 +1004,7 @@ const EcoReport = ({ history, goal, onClose }) => {
               </div>
               <div style={{textAlign:'center',flexShrink:0}}>
                 <div style={{fontSize:'1.8rem',fontWeight:800,color:'#10b981',letterSpacing:'-0.04em'}}>{saved.toFixed(1)}</div>
-                <div style={{fontSize:10,color:'#65a07c',fontWeight:600,textTransform:'uppercase'}}>kg saved</div>
+                <div style={{fontSize:11,color:'#65a07c',fontWeight:600}}>kg saved</div>
               </div>
             </div>
           </div>
@@ -1120,7 +1118,7 @@ const RecentRoutes = ({ onSelect }) => {
   }
   return (
     <div style={{padding:'8px 14px 0',flexShrink:0}}>
-      <div style={{fontSize:10.5,fontWeight:700,color:'var(--text-muted, #94a3b8)',textTransform:'uppercase',letterSpacing:'0.07em',marginBottom:6}}>
+      <div style={{fontSize:11.5,fontWeight:700,color:'var(--text-muted, #94a3b8)',letterSpacing:'0.01em',marginBottom:6}}>
         Recent Journeys
       </div>
       <div style={{display:'flex',flexDirection:'column',gap:4}}>
@@ -3005,7 +3003,7 @@ const fetchAqi = async (lat, lon) => {
         .rp-carbon::after{content:'';position:absolute;right:-8px;top:-8px;width:70px;height:70px;background:rgba(255,255,255,0.04);border-radius:50%;}
         .rp-cs{flex:1;text-align:center;}
         .rp-cv{display:block;font-size:1.15rem;font-weight:800;color:#fff;letter-spacing:-0.03em;line-height:1;}
-        .rp-cl{display:block;font-size:0.6rem;color:rgba(167,243,208,0.7);text-transform:uppercase;letter-spacing:0.07em;margin-top:2px;}
+        .rp-cl{display:block;font-size:0.68rem;color:rgba(167,243,208,0.7);letter-spacing:0.01em;margin-top:2px;}
         .rp-cdv{width:1px;height:26px;background:rgba(255,255,255,0.12);}
         .dark .rp-cgoal{color:#6ee7b7!important;}
         .rp-cbar-wrap{position:absolute;bottom:0;left:0;right:0;height:3px;background:rgba(255,255,255,0.15);}
@@ -3222,7 +3220,7 @@ const fetchAqi = async (lat, lon) => {
 
         /* Traffic legend */
         .rp-traffic-legend{position:absolute;bottom:110px;left:14px;background:var(--bg-glass);border:1px solid var(--border-color);border-radius:12px;padding:10px 14px;z-index:10;backdrop-filter:blur(8px);}
-        .rp-traffic-legend-title{font-size:10px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:0.07em;margin-bottom:7px;}
+        .rp-traffic-legend-title{font-size:11px;font-weight:700;color:#94a3b8;letter-spacing:0.01em;margin-bottom:7px;}
         .rp-tl-row{display:flex;align-items:center;gap:7px;margin-bottom:4px;}
         .rp-tl-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;}
 
@@ -3256,9 +3254,9 @@ const fetchAqi = async (lat, lon) => {
         .rp-logo-eyebrow{
           display:block;
           font-family:'Outfit',sans-serif;
-          font-size:0.58rem;
+          font-size:0.75rem;
           font-weight:600;
-          letter-spacing:0.14em;
+          letter-spacing:0.08em;
           text-transform:uppercase;
           color:var(--text-muted);
           margin-bottom:3px;
@@ -3318,10 +3316,9 @@ const fetchAqi = async (lat, lon) => {
         }
         .rp-cl{
           display:block;
-          font-size:0.56rem;
+          font-size:0.68rem;
           color:var(--text-muted);
-          text-transform:uppercase;
-          letter-spacing:0.09em;
+          letter-spacing:0.01em;
           margin-top:3px;
           font-weight:500;
         }
@@ -3394,10 +3391,9 @@ const fetchAqi = async (lat, lon) => {
           color:var(--text-primary);
         }
         .rp-search-kicker{
-          font-size:0.58rem;
+          font-size:0.68rem;
           font-weight:600;
-          letter-spacing:0.1em;
-          text-transform:uppercase;
+          letter-spacing:0.01em;
           color:var(--text-muted);
         }
         .rp-modes{
@@ -3527,8 +3523,8 @@ const fetchAqi = async (lat, lon) => {
         .rp-card-sub{font-size:0.7rem;color:var(--text-muted);line-height:1.35;}
         .rp-badge{
           display:inline-flex;align-items:center;
-          font-size:0.58rem;font-weight:600;
-          letter-spacing:0.06em;text-transform:uppercase;
+          font-size:0.66rem;font-weight:600;
+          letter-spacing:0.01em;
           padding:2px 6px;border-radius:4px;border:1px solid;
           white-space:nowrap;
         }
@@ -3569,8 +3565,8 @@ const fetchAqi = async (lat, lon) => {
         }
         .rp-card-metrics > div:first-child{padding-left:0;border-left:0;}
         .rp-card-metrics span{
-          font-size:0.56rem;font-weight:600;letter-spacing:0.08em;
-          text-transform:uppercase;color:var(--text-muted);
+          font-size:0.68rem;font-weight:600;letter-spacing:0.01em;
+          color:var(--text-muted);
         }
         .rp-card-metrics strong{
           font-size:0.8rem;font-weight:600;color:var(--text-primary);
@@ -3672,8 +3668,8 @@ const fetchAqi = async (lat, lon) => {
           background:var(--bg-card);
         }
         .rp-dir-note-title{
-          font-size:0.58rem;font-weight:600;letter-spacing:0.1em;
-          text-transform:uppercase;color:var(--text-muted);
+          font-size:0.68rem;font-weight:600;letter-spacing:0.01em;
+          color:var(--text-muted);
         }
         .rp-dir-note p{
           margin:5px 0 0;font-size:0.72rem;line-height:1.5;
@@ -3748,8 +3744,8 @@ const fetchAqi = async (lat, lon) => {
         .rp-transit-summary-cell{padding-left:12px;border-left:1px solid var(--border-color);min-width:0;}
         .rp-transit-summary-cell:first-child{padding-left:0;border-left:0;}
         .rp-transit-summary-cell span{
-          display:block;font-size:0.56rem;font-weight:600;letter-spacing:0.08em;
-          text-transform:uppercase;color:var(--text-muted);
+          display:block;font-size:0.68rem;font-weight:600;letter-spacing:0.01em;
+          color:var(--text-muted);
         }
         .rp-transit-summary-cell strong{
           display:block;margin-top:3px;
@@ -3771,8 +3767,8 @@ const fetchAqi = async (lat, lon) => {
         .rp-tleg-line{flex:1;width:1px;background:var(--border-color);min-height:22px;}
         .rp-tleg-body{flex:1;min-width:0;padding-bottom:20px;}
         .rp-tleg-kicker{
-          font-size:0.58rem;font-weight:600;letter-spacing:0.1em;
-          text-transform:uppercase;color:var(--text-muted);
+          font-size:0.68rem;font-weight:600;letter-spacing:0.02em;
+          color:var(--text-muted);
         }
         .rp-tleg-body h4{
           margin:3px 0 2px;font-size:0.88rem;font-weight:600;
@@ -3791,8 +3787,8 @@ const fetchAqi = async (lat, lon) => {
         }
         .rp-tleg-service > div{display:flex;flex-direction:column;gap:1px;}
         .rp-tleg-service span{
-          font-size:0.54rem;font-weight:600;letter-spacing:0.08em;
-          text-transform:uppercase;color:var(--text-muted);
+          font-size:0.66rem;font-weight:600;letter-spacing:0.01em;
+          color:var(--text-muted);
         }
         .rp-tleg-service strong{
           font-size:0.72rem;font-weight:600;color:var(--text-primary);
@@ -3828,8 +3824,8 @@ const fetchAqi = async (lat, lon) => {
           background:var(--bg-card);
         }
         .rp-transit-unavailable-kicker{
-          font-size:0.58rem;font-weight:600;letter-spacing:0.1em;
-          text-transform:uppercase;color:var(--text-muted);
+          font-size:0.68rem;font-weight:600;letter-spacing:0.02em;
+          color:var(--text-muted);
         }
         .rp-transit-unavailable h4{
           margin:4px 0 6px;
@@ -3906,8 +3902,8 @@ const fetchAqi = async (lat, lon) => {
           z-index:30;
         }
         .rp-layer-title{
-          padding:6px 9px 7px;font-size:0.58rem;font-weight:600;
-          letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);
+          padding:6px 9px 7px;font-size:0.68rem;font-weight:600;
+          letter-spacing:0.02em;color:var(--text-muted);
         }
         .rp-layer-option{
           display:flex;align-items:center;justify-content:space-between;
@@ -4136,7 +4132,7 @@ const fetchAqi = async (lat, lon) => {
                 borderBottom: '1px solid var(--border-color)',
               }}>
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: '0.58rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.02em' }}>
                     Route query
                   </div>
                   <div style={{ fontFamily: "'Newsreader', Georgia, serif", fontSize: '0.98rem', fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
@@ -4649,7 +4645,7 @@ const fetchAqi = async (lat, lon) => {
 
                   {/* Section header */}
                   <div style={{padding:'12px 16px 8px',flexShrink:0,display:'flex',alignItems:'baseline',justifyContent:'space-between',gap:12}}>
-                    <span style={{fontSize:'0.58rem',fontWeight:600,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'0.1em'}}>
+                    <span style={{fontSize:'0.68rem',fontWeight:600,color:'var(--text-muted)',letterSpacing:'0.02em'}}>
                       {selectedRoute.mode==='transit' ? 'Journey' : 'Directions'}
                     </span>
                     <span style={{fontSize:'0.66rem',color:'var(--text-muted)',fontVariantNumeric:'tabular-nums'}}>
@@ -4732,7 +4728,7 @@ const fetchAqi = async (lat, lon) => {
               <div className="rp-wx">
                 <div style={{flexShrink:0,textAlign:'center',minWidth:44}}>
                   <div style={{fontSize:'1.4rem',fontWeight:800,letterSpacing:'-0.02em'}}>{Math.round(weather.main?.temp)}°</div>
-                  <div style={{fontSize:9,opacity:.7,textTransform:'uppercase',letterSpacing:'0.07em',marginTop:1}}>{wxIcon(weather.weather?.[0]?.icon)}</div>
+                  <div style={{fontSize:11,opacity:.7,letterSpacing:'0.01em',marginTop:1}}>{wxIcon(weather.weather?.[0]?.icon)}</div>
                 </div>
                 <div className="rp-wx-body">
                   <span className="rp-wx-temp" style={{fontSize:'1rem'}}>{weather.weather?.[0]?.description}</span>
@@ -4971,15 +4967,15 @@ const fetchAqi = async (lat, lon) => {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, background: 'var(--bg-primary)', padding: 14, borderRadius: 16, border: '1px solid var(--border-color)', marginBottom: '1.5rem' }}>
               <div>
                 <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--primary)' }}>{completedTrip.co2Saved.toFixed(2)}</div>
-                <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginTop: 2 }}>kg saved</div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, marginTop: 2 }}>kg saved</div>
               </div>
               <div style={{ borderLeft: '1px solid var(--border-color)', borderRight: '1px solid var(--border-color)' }}>
                 <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>{completedTrip.distance.toFixed(1)}</div>
-                <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginTop: 2 }}>km traveled</div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, marginTop: 2 }}>km traveled</div>
               </div>
               <div>
                 <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>{completedTrip.duration}</div>
-                <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginTop: 2 }}>min</div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, marginTop: 2 }}>min</div>
               </div>
             </div>
             

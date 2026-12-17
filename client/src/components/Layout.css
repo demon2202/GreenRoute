@@ -121,11 +121,10 @@
 }
 
 .brand-tag {
-  font-size: 0.66rem;
+  font-size: 0.7rem;
   font-weight: 500;
   color: var(--text-muted, #95A599);
-  letter-spacing: 0.055em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
   margin-top: 0.28rem;
   white-space: nowrap;
 }
@@ -204,10 +203,9 @@
 }
 
 .sidebar-section-label {
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
   color: var(--text-muted, #95A599);
   padding: 0 0.55rem 0 13px;
   margin: 0.1rem 0 0.55rem;
@@ -315,10 +313,9 @@
 }
 
 .impact-eyebrow {
-  font-size: 0.62rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
   color: var(--text-muted, #95A599);
 }
 
@@ -326,10 +323,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.58rem;
+  font-size: 0.68rem;
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
   color: var(--primary, #4A7C59);
 }
 
@@ -461,10 +457,9 @@
 
 .theme-state {
   margin-left: auto;
-  font-size: 0.6rem;
+  font-size: 0.68rem;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
   color: var(--text-muted, #95A599);
 }
 

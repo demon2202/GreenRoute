@@ -5,19 +5,40 @@ import { fmtDist, fmtDuration, weekdayShort } from './geo';
 import { resolveMapStyle } from '../../mapTheme';
 import { TerraIcon } from './Icons';
 
-const PREV_W = 324;
-const PREV_H = 576;
+const PREV_W = 540;
+const PREV_H = 960;
+
+function drawCoverFrame(ctx, video, width, height, title, caption) {
+  const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
+  const w = video.videoWidth * scale;
+  const h = video.videoHeight * scale;
+  ctx.drawImage(video, (width - w) / 2, (height - h) / 2, w, h);
+  const gradient = ctx.createLinearGradient(0, height * 0.58, 0, height);
+  gradient.addColorStop(0, 'rgba(0,0,0,0)');
+  gradient.addColorStop(1, 'rgba(0,0,0,0.78)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, height);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 12;
+  ctx.font = '600 44px system-ui, sans-serif';
+  ctx.fillText(String(title || 'ROAM journey').slice(0, 48), width / 2, height - 108);
+  ctx.font = '400 30px system-ui, sans-serif';
+  ctx.fillText(String(caption || '').slice(0, 90), width / 2, height - 58);
+  ctx.shadowBlur = 0;
+}
 
 const STAT_CARD_DEFS = [
   { key: 'distance', label: 'Distance', format: (a) => `${fmtDist(a.distanceKm)} km` },
   { key: 'time', label: 'Time', format: (a) => fmtDuration(a.durationSec) },
-  { key: 'avgSpeed', label: 'Speed', format: (a) => (Number(a.avgSpeedKmh) > 0 ? `${Number(a.avgSpeedKmh).toFixed(1)} km/h` : '—') },
-  { key: 'maxSpeed', label: 'Max speed', format: (a) => (Number(a.maxSpeedKmh) > 0 ? `${Number(a.maxSpeedKmh).toFixed(1)} km/h` : '—'), only: (a) => Number(a.maxSpeedKmh) > 0 },
-  { key: 'elevation', label: 'Elevation', format: (a) => (a.hasElevation ? `${Math.round(a.elevationGainM || 0)} m` : '—'), only: (a) => !!a.hasElevation },
+  { key: 'avgSpeed', label: 'Speed', format: (a) => (Number(a.avgSpeedKmh) > 0 ? `${Number(a.avgSpeedKmh).toFixed(1)} km/h` : '-') },
+  { key: 'maxSpeed', label: 'Max speed', format: (a) => (Number(a.maxSpeedKmh) > 0 ? `${Number(a.maxSpeedKmh).toFixed(1)} km/h` : '-'), only: (a) => Number(a.maxSpeedKmh) > 0 },
+  { key: 'elevation', label: 'Elevation', format: (a) => (a.hasElevation ? `${Math.round(a.elevationGainM || 0)} m` : '-'), only: (a) => !!a.hasElevation },
   { key: 'eco', label: 'Eco score', format: (a) => `${a.ecoScore} · ${Number(a.co2SavedKg).toFixed(2)} kg CO₂` },
 ];
 
-// Solid-colour backgrounds were removed from TERRA entirely (user directive) —
+// Solid-colour backgrounds were removed from ROAM entirely (user directive) -
 // a card is only ever a real map or a photo. Legacy 'black'/'color' values on
 // older saved journeys read as the plain map card, so no solid colour can show.
 function normBg(bg) {
@@ -29,6 +50,10 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
   const [notFound, setNotFound] = useState(false);
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
+  const [videoCaption, setVideoCaption] = useState('');
+  const [videoUrl, setVideoUrl] = useState('');
+  const [videoBusy, setVideoBusy] = useState(false);
+  const [videoExporting, setVideoExporting] = useState(false);
   const [bg, setBg] = useState('map');
   const [mapStyle, setMapStyle] = useState('dark');
   const [stats, setStats] = useState(null); // ordered enabled keys
@@ -42,13 +67,25 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
   const [exporting, setExporting] = useState(false);
   const [status, setStatus] = useState('');
   const [mapFail, setMapFail] = useState(false);
+  const [fontsReady, setFontsReady] = useState(false);
 
   const prevRef = useRef(null);
+  const videoRef = useRef(null);
   const fileRef = useRef(null);
+  const videoFileRef = useRef(null);
   const cacheRef = useRef(new Map()); // layer key -> canvas
   const buildSeq = useRef(0);
 
   const toast = (msg, warn) => { setStatus(msg); setTimeout(() => setStatus(''), warn ? 6000 : 2600); };
+
+  // Canvas text is painted into a bitmap, so wait for the webfonts before
+  // drawing - otherwise the first paint uses the Georgia/system fallback and
+  // the card looks soft until some unrelated state change forces a redraw.
+  useEffect(() => {
+    let alive = true;
+    ensureFonts().then(() => { if (alive) setFontsReady(true); });
+    return () => { alive = false; };
+  }, []);
 
   // load activity
   useEffect(() => {
@@ -60,10 +97,11 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
         setActivity(data);
         setTitle(data.title || '');
         setCaption(data.caption || '');
-        // Solid-colour cards were removed from TERRA: legacy 'black'/'color'
+        setVideoCaption(data.videoCaption || '');
+        // Solid-colour cards were removed from ROAM: legacy 'black'/'color'
         // saved backgrounds open as the plain map card. Only Map or Photo remain.
         setBg(normBg(data.bg));
-        // Card map colours are the USER preference (default black for TERRA);
+        // Card map colours are the USER preference (default black for ROAM);
         // a legacy 'light' value is never rendered white → normal colours.
         const ms = data.mapStyle === 'dark' || data.mapStyle === 'normal' ? data.mapStyle : resolveMapStyle('terra');
         setMapStyle(ms);
@@ -79,6 +117,28 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
     })();
     return () => { alive = false; };
   }, [activityId]);
+
+  useEffect(() => {
+    // Wait for the journey document before asking for a clip: the detail
+    // response tells us whether one exists, so a journey without video
+    // never triggers a pointless 404.
+    if (!activity) return undefined;
+    if (!activity.hasVideo) { setVideoUrl(''); return undefined; }
+    let alive = true;
+    let objectUrl = '';
+    setVideoUrl('');
+    axios.get(`/api/terra/activities/${activityId}/video`, { responseType: 'blob' })
+      .then(({ data }) => {
+        if (!alive || !data?.size) return;
+        objectUrl = URL.createObjectURL(data);
+        setVideoUrl(objectUrl);
+      })
+      .catch(() => { if (alive) setVideoUrl(''); });
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [activityId, activity]);
 
   const pinsFor = useCallback((st) => ({
     enableMax: Array.isArray(st) && st.includes('maxSpeed'),
@@ -117,6 +177,9 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
         clearTimeout(t);
         if (buildSeq.current === seq) setMapBusy(false);
       });
+    // buildSeq.current is the latest build counter; the cleanup only clears
+    // the busy flag when this effect is still the newest build.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { if (buildSeq.current === seq) setMapBusy(false); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activity, bg, mapStyle, stats]);
@@ -138,14 +201,27 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
   useEffect(() => {
     if (!prevRef.current || !activity) return;
     const id = requestAnimationFrame(() => {
-      renderStory(prevRef.current, activity, {
+      const canvas = prevRef.current;
+      // Match the backing store to the on-screen box at device pixel ratio.
+      // A 324px bitmap stretched over ~300 CSS px (600 device px on retina)
+      // was the main cause of the soft, smeared card text.
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const cssW = rect.width || PREV_W / 2;
+      const targetW = Math.min(CARD_W, Math.max(PREV_W, Math.round(cssW * dpr)));
+      const targetH = Math.round(targetW * (CARD_H / CARD_W));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      renderStory(canvas, activity, {
         bg, mapStyle, title, caption, stats: stats || undefined,
         mapLayer, bandLayer, img: photoImg,
       }).catch(() => {});
     });
     return () => cancelAnimationFrame(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activity, title, caption, bg, mapStyle, mapLayer, bandLayer, photoImg, stats]);
+  }, [activity, title, caption, bg, mapStyle, mapLayer, bandLayer, photoImg, stats, fontsReady]);
 
   const ensureLayer = useCallback(async (kinds) => {
     if (!activity) return null;
@@ -182,24 +258,135 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
     axios.post('/api/terra/media', fd, { timeout: 45000 })
       .then(({ data }) => {
         setPhotoUrl(serverPath(data.url));
-        toast('Photo added — used as the story background.');
+        toast('Photo added - used as the story background.');
       })
-      .catch(() => toast('Photo upload failed — image shows locally but may not persist.', true))
+      .catch(() => toast('Photo upload failed - image shows locally but may not persist.', true))
       .finally(() => setPhotoBusy(false));
   };
 
+  const pickVideo = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const supported = ['video/mp4', 'video/webm', 'video/quicktime'];
+    if (!supported.includes(file.type)) { toast('Choose an MP4, WebM, or MOV video.', true); return; }
+    if (file.size > 12 * 1024 * 1024) { toast('Videos must be 12 MB or smaller.', true); return; }
+    setVideoBusy(true);
+    try {
+      const form = new FormData();
+      form.append('video', file);
+      await axios.post(`/api/terra/activities/${activityId}/video`, form, { timeout: 90000 });
+      const { data } = await axios.get(`/api/terra/activities/${activityId}/video`, { responseType: 'blob' });
+      const nextUrl = URL.createObjectURL(data);
+      setVideoUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      toast('Video added to this journey.');
+    } catch (err) {
+      toast(err.response?.data?.error || 'Video upload failed.', true);
+    } finally {
+      setVideoBusy(false);
+    }
+  };
+
+  const removeVideo = async () => {
+    try {
+      await axios.delete(`/api/terra/activities/${activityId}/video`);
+      setVideoUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return '';
+      });
+      toast('Video removed.');
+    } catch {
+      toast('Could not remove the video.', true);
+    }
+  };
+
+  const downloadCaptionedVideo = async () => {
+    const video = videoRef.current;
+    if (!videoUrl || !video || !window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+      toast('Captioned video export is not supported in this browser.', true);
+      return;
+    }
+    setVideoExporting(true);
+    let frame = 0;
+    try {
+      video.pause();
+      video.currentTime = 0;
+      await new Promise((resolve, reject) => {
+        if (video.readyState >= 2) resolve();
+        else {
+          video.addEventListener('loadeddata', resolve, { once: true });
+          video.addEventListener('error', reject, { once: true });
+        }
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = 720;
+      canvas.height = 1280;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('canvas_unavailable');
+      const stream = canvas.captureStream(30);
+      const sourceStream = video.captureStream?.() || video.mozCaptureStream?.();
+      sourceStream?.getAudioTracks().forEach((track) => stream.addTrack(track));
+      const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+        .find((candidate) => MediaRecorder.isTypeSupported(candidate));
+      if (!mimeType) throw new Error('video_encoder_unavailable');
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks = [];
+      const done = new Promise((resolve, reject) => {
+        recorder.ondataavailable = (event) => { if (event.data?.size) chunks.push(event.data); };
+        recorder.onerror = () => reject(new Error('video_recording_failed'));
+        recorder.onstop = resolve;
+      });
+      const paint = () => {
+        if (video.paused || video.ended) return;
+        drawCoverFrame(ctx, video, canvas.width, canvas.height, title, videoCaption);
+        frame = requestAnimationFrame(paint);
+      };
+      recorder.start(250);
+      drawCoverFrame(ctx, video, canvas.width, canvas.height, title, videoCaption);
+      await video.play();
+      frame = requestAnimationFrame(paint);
+      await new Promise((resolve) => video.addEventListener('ended', resolve, { once: true }));
+      if (recorder.state !== 'inactive') recorder.stop();
+      await done;
+      const blob = new Blob(chunks, { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `roam-${(title || 'journey').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.webm`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast('Captioned WebM video downloaded.');
+    } catch (err) {
+      console.error('Video export failed:', err);
+      toast('Could not render the video in this browser. You can still download the original clip.', true);
+    } finally {
+      cancelAnimationFrame(frame);
+      video.pause();
+      setVideoExporting(false);
+    }
+  };
+
   const saveStory = async () => {
+    if (bg === 'photo' && !photoUrl) {
+      toast('Add a photo before saving a photo card.', true);
+      return;
+    }
     setSaving(true);
     try {
       const body = {
-        title, caption,
-        bg, // 'map' or 'photo' — solid colour was removed from TERRA
+        title, caption, videoCaption,
+        bg, // 'map' or 'photo' - solid colour was removed from ROAM
         mapStyle,
         cardStats: stats || enabledStats(activity),
-        photo: bg === 'photo' ? photoUrl : '',
       };
+      // Only send `photo` when this card actually uses one. Sending '' while
+      // saving a map card used to wipe the photo of an existing photo journey.
+      if (bg === 'photo') body.photo = photoUrl;
       await axios.patch(`/api/terra/activities/${activityId}`, body);
-      toast('Saved to your journeys ✓');
+      toast('Saved to your journeys');
     } catch (e) {
       toast(e?.response?.data?.error || 'Save failed.', true);
     } finally {
@@ -215,7 +402,7 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
       try { img = await loadImage(absoluteUrl(photoUrl)); } catch { img = null; }
     }
     if (readyBg === 'photo' && !img) readyBg = 'map'; // photo unavailable → plain map card
-    // Photo mode: route is drawn directly on the photo — no map tiles needed
+    // Photo mode: route is drawn directly on the photo - no map tiles needed
     let mapLayer = null;
     if (readyBg === 'map') {
       const layers = await ensureLayer(['full']);
@@ -243,14 +430,14 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
     try {
       const canvas = await doExport();
       const blob = await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('export_failed'))), 'image/png'));
-      const slug = (title || 'terra').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'journey';
+      const slug = (title || 'roam').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'journey';
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `terra-${slug}.png`;
+      a.download = `roam-${slug}.png`;
       document.body.appendChild(a);
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-      toast('PNG downloaded (1080×1920) ✓');
+      toast('PNG downloaded (1080×1920)');
     } catch (e) {
       console.error(e);
       toast('Image export failed.', true);
@@ -266,16 +453,16 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
     try {
       const canvas = await doExport();
       const blob = await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('export_failed'))), 'image/png'));
-      const file = new File([blob], `terra-${Date.now()}.png`, { type: 'image/png' });
-      const shareData = { files: [file], title: 'TERRA journey', text: `${title || 'My journey'} — ${fmtDist(activity.distanceKm)} km on GreenRoute TERRA` };
+      const file = new File([blob], `roam-${Date.now()}.png`, { type: 'image/png' });
+      const shareData = { files: [file], title: 'ROAM journey', text: `${title || 'My journey'} - ${fmtDist(activity.distanceKm)} km on GreenRoute ROAM` };
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share(shareData);
-        toast('Shared ✓');
+        toast('Shared');
       } else {
         await downloadPNG();
       }
     } catch (e) {
-      if (e && e.name !== 'AbortError') { console.error(e); toast('Share failed — image saved instead.', true); await downloadPNG(); }
+      if (e && e.name !== 'AbortError') { console.error(e); toast('Share failed - image saved instead.', true); await downloadPNG(); }
     } finally {
       setExporting(false);
     }
@@ -290,10 +477,19 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
   };
 
   if (notFound) {
-    return <div className="terra-page"><div className="terra-empty"><b>Journey not found</b>It may have been deleted.<div style={{ marginTop: 12 }}><button className="terra-btn primary" onClick={goHome}>Back to TERRA</button></div></div></div>;
+    return <div className="terra-page"><div className="terra-empty"><b>Journey not found</b>It may have been deleted.<div style={{ marginTop: 12 }}><button className="terra-btn primary" onClick={goHome}>Back to ROAM</button></div></div></div>;
   }
   if (!activity) {
-    return <div className="terra-page"><div className="terra-empty"><b>Loading journey…</b></div></div>;
+    return (
+      <div className="terra-page">
+        <div className="terra-detail-skeleton" aria-busy="true" aria-label="Loading journey">
+          <span className="terra-sk-kicker" />
+          <span className="terra-sk-title" />
+          <span className="terra-sk-sub" />
+          <span className="terra-sk-block" />
+        </div>
+      </div>
+    );
   }
 
   const st = stats || enabledStats(activity);
@@ -301,35 +497,48 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
 
   return (
     <div className="terra-page">
-      <div className="record-top" style={{ marginBottom: 14 }}>
+      <header className="story-head">
         <div>
-          <div className="terra-story-kicker"><TerraIcon name="leaf" size={13} /> TERRA STORY</div>
-          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 6, letterSpacing: '-0.01em' }}>Make it yours</div>
-          <div className="record-note" style={{ textAlign: 'left' }}>{weekdayShort(activity.startTime)} · {fmtDist(activity.distanceKm)} km · {fmtDuration(activity.durationSec)}</div>
+          <div className="terra-story-kicker"><TerraIcon name="leaf" size={13} /> Roam story</div>
+          <h1 className="story-head-title">Make it yours</h1>
+          <p className="story-head-meta">{weekdayShort(activity.startTime)} · {fmtDist(activity.distanceKm)} km · {fmtDuration(activity.durationSec)}</p>
         </div>
         <button className="terra-btn ghost" onClick={goHome}><TerraIcon name="back" size={16} /> Back</button>
-      </div>
+      </header>
 
       <div className="terra-story-wrap">
         <div className="story-preview-box">
-          <div className="story-preview-label"><span className="dot" /> Live preview · 9:16</div>
+          <div className="story-preview-label">Live preview · 9:16</div>
           <div className="story-frame">
             <canvas ref={prevRef} width={PREV_W} height={PREV_H} />
             {(mapBusy || photoBusy) && (
-              <div className="story-loading">
-                <span className="spin" />{mapBusy ? 'Loading map…' : 'Loading photo…'}
+              <div className="story-loading quiet">
+                {mapBusy ? 'Preparing map' : 'Preparing photo'}
               </div>
             )}
             {!mapBusy && !photoBusy && mapFail && bg === 'map' && (
-              <div className="story-loading warn"><span>Map tiles could not load from this device/network — your route is still drawn on the card. Check the API console for “[terra tile]” lines to see the exact reason.</span></div>
+              <div className="story-loading warn">
+                <span>Map tiles could not load from this device or network. Your route is still drawn on the card.</span>
+              </div>
             )}
           </div>
-          <div className="story-preview-note">This is exactly what you download and save — everything below updates it instantly.</div>
+          <div className="story-preview-note">This is exactly what you download and save - everything below updates it instantly.</div>
+          {videoUrl && (
+            <div className="story-video-preview">
+              <div className="story-video-frame" style={{ position: 'relative', width: 'min(100%, 324px)', aspectRatio: '9 / 16', margin: '16px auto 0', overflow: 'hidden', borderRadius: 16, background: '#101512' }}>
+                <video ref={videoRef} src={videoUrl} controls playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <div aria-hidden="true" style={{ position: 'absolute', inset: 'auto 0 42px', padding: '56px 18px 18px', background: 'linear-gradient(transparent, rgba(0,0,0,.78))', color: '#fff', textAlign: 'center', pointerEvents: 'none', textShadow: '0 1px 5px #000' }}>
+                  <strong style={{ display: 'block', fontSize: 18 }}>{title || 'ROAM journey'}</strong>
+                  {videoCaption && <span style={{ display: 'block', marginTop: 6, fontSize: 14 }}>{videoCaption}</span>}
+                </div>
+              </div>
+              <p className="story-preview-note">The text overlay is included in the captioned WebM download. The original video stays unchanged.</p>
+            </div>
+          )}
         </div>
 
         <div className="story-panel">
-          <h3>Background — {bgTitle}</h3>
-
+          <h3>Background - {bgTitle}</h3>
           <div className="bg-options">
             <button className={`bg-option ${bg === 'map' ? 'active' : ''}`} onClick={() => setBg('map')}>
               <span className="swatch map"><span className="swatch-line" /></span><span>Map</span>
@@ -357,6 +566,28 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
           {bg === 'photo' && <div className="terra-chip">Tap the Photo tile again to pick a different picture</div>}
 
           <hr className="story-divider" />
+          <h3>Journey video</h3>
+          <div className="story-field">
+            <label htmlFor="roam-video">Add a clip <span style={{ fontWeight: 400 }}>(MP4, WebM, or MOV, up to 12 MB)</span></label>
+            <input ref={videoFileRef} id="roam-video" type="file" accept="video/mp4,video/webm,video/quicktime" className="terra-hidden" onChange={pickVideo} />
+            <div className="story-actions">
+              <button type="button" className="terra-btn" onClick={() => videoFileRef.current?.click()} disabled={videoBusy}>
+                {videoBusy ? 'Uploading video…' : videoUrl ? 'Replace video' : 'Add video'}
+              </button>
+              {videoUrl && <button type="button" className="terra-btn ghost" onClick={removeVideo} disabled={videoBusy}>Remove video</button>}
+              {videoUrl && <button type="button" className="terra-btn primary" onClick={downloadCaptionedVideo} disabled={videoExporting}>{videoExporting ? 'Rendering video…' : 'Download captioned video'}</button>}
+            </div>
+            {videoUrl && (
+              <>
+                <label htmlFor="roam-video-caption">Text overlay on video</label>
+                <textarea id="roam-video-caption" value={videoCaption} maxLength={120} onChange={(e) => setVideoCaption(e.target.value)} placeholder="Add a short line to appear over your clip" />
+                <div className="char-count">{videoCaption.length}/120</div>
+                <p className="story-field-hint">Saving the story saves this text. The captioned download is rendered on this device; it does not overwrite your original clip.</p>
+              </>
+            )}
+          </div>
+
+          <hr className="story-divider" />
           <div className="story-field">
             <label>Title</label>
             <input type="text" value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Evening Ride" />
@@ -370,7 +601,7 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
 
           <hr className="story-divider" />
           <div className="story-field">
-            <label>Stats on the card — tap to show/hide</label>
+            <label>Stats on the card - tap to show/hide</label>
             <p className="story-field-hint">Distance, Time &amp; Speed are on by default. Switch on Max speed or Elevation to also pin the exact spot onto the route map.</p>
             <div className="terra-stat-grid">
               {STAT_CARD_DEFS.filter((d) => !d.only || d.only(activity)).map((d) => {

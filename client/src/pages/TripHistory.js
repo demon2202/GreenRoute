@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { getCachedData, setCachedData } from '../utils/cache';
+import { getCachedData, setCachedData, invalidateCachedData } from '../utils/cache';
 import { useUI } from '../components/UIProvider';
 
 /* ── Minimalist SVG icons matching the reference designs ── */
@@ -88,11 +88,37 @@ const Icon = ({ name, size = 18 }) => {
 };
 
 const MODE_META = {
-  walking: { label: 'Walking', icon: 'walking', badge: 'Zero Emission' },
-  cycling: { label: 'Cycling', icon: 'cycling', badge: 'Eco Commute' },
-  driving: { label: 'Driving', icon: 'driving', badge: 'Vehicle Trip' },
-  transit: { label: 'Transit', icon: 'transit', badge: 'Public Transit' },
+  walking: { label: 'Walking', icon: 'walking' },
+  cycling: { label: 'Cycling', icon: 'cycling' },
+  driving: { label: 'Driving', icon: 'driving' },
+  transit: { label: 'Transit', icon: 'transit' },
 };
+
+const MAPBOX_TOKEN = process.env.REACT_APP_MAPBOX_API_KEY || '';
+
+/* A real Mapbox plate for each trip, centred on its two endpoints.
+   The straight connector is deliberately omitted - the pins carry the
+   place, the cartography carries the context. */
+const tripMapUrl = (trip) => {
+  const o = trip.originCoords;
+  const d = trip.destinationCoords;
+  if (!MAPBOX_TOKEN || !o || !d) return '';
+  const lng1 = parseFloat(o.lng);
+  const lat1 = parseFloat(o.lat);
+  const lng2 = parseFloat(d.lng);
+  const lat2 = parseFloat(d.lat);
+  if (![lng1, lat1, lng2, lat2].every(Number.isFinite)) return '';
+  const sameSpot = Math.abs(lng1 - lng2) < 1e-5 && Math.abs(lat1 - lat2) < 1e-5;
+  const view = sameSpot ? `${lng1},${lat1},14,0` : 'auto';
+  return `https://api.mapbox.com/styles/v1/mapbox/outdoors-v12/static/pin-s+2f5c41(${lng1},${lat1}),pin-s+1c281f(${lng2},${lat2})/${view}/220x180@2x?access_token=${MAPBOX_TOKEN}`;
+};
+
+const ArrowRight = ({ size = 14 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <line x1="4" y1="12" x2="20" y2="12" />
+    <polyline points="13 5 20 12 13 19" />
+  </svg>
+);
 
 const TripHistory = ({ user }) => {
   const cachedTrips = getCachedData('trips', []);
@@ -102,24 +128,35 @@ const TripHistory = ({ user }) => {
   const [activeFilter, setActiveFilter] = useState('all');
   const navigate = useNavigate();
   const { confirm, toast } = useUI();
+  const loadSeq = useRef(0);
+
+  const loadTrips = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    try {
+      const { data } = await axios.get('/api/history');
+      if (seq !== loadSeq.current) return;
+      if (Array.isArray(data)) {
+        const sorted = [...data].sort((a, b) => new Date(b.date) - new Date(a.date));
+        setTrips(sorted);
+        setCachedData('trips', sorted);
+      }
+    } catch (e) {
+      if (seq === loadSeq.current) console.warn('History fetch error:', e);
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadTrips();
-  }, []);
-
-  const loadTrips = async () => {
-    try {
-      const { data } = await axios.get('/api/history');
-      if (Array.isArray(data)) {
-        setTrips(data);
-        setCachedData('trips', data);
-      }
-    } catch (e) {
-      console.warn('History fetch error:', e);
-    } finally {
-      setLoading(false);
-    }
-  };
+    const refresh = () => loadTrips();
+    window.addEventListener('focus', refresh);
+    window.addEventListener('gr:history-updated', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('gr:history-updated', refresh);
+    };
+  }, [loadTrips]);
 
   const handleClearHistory = async () => {
     const ok = await confirm(
@@ -133,8 +170,11 @@ const TripHistory = ({ user }) => {
     if (!ok) return;
     try {
       await axios.delete('/api/history');
+      invalidateCachedData('trips');
+      try { localStorage.removeItem('gr_trip_history'); } catch {}
       setTrips([]);
       toast('Trip history cleared', 'success');
+      window.dispatchEvent(new CustomEvent('gr:stats-updated'));
     } catch (e) {
       console.error('Clear history error:', e);
       toast('Could not clear history. Please try again.', 'error');
@@ -298,110 +338,88 @@ const TripHistory = ({ user }) => {
   };
 
   return (
-    <div className="impact-page-wrapper">
-      {/* ── Top Header & Breadcrumb ── */}
-      <div className="impact-top-bar">
-        <div className="impact-top-title">Trip History</div>
-        <div className="impact-top-actions">
-          <div className="impact-search-input-wrap">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.5 }}>
-              <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            <input
-              type="text"
-              placeholder="Search trips..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="impact-search-input"
-            />
-          </div>
-          {trips.length > 0 && (
-            <>
-              <button onClick={exportCSV} className="impact-action-btn" title="Export CSV">
-                <Icon name="download" size={16} />
-              </button>
-              <button onClick={handleClearHistory} className="impact-action-btn danger" title="Clear History">
-                <Icon name="trash" size={16} />
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className="impact-container">
-        {/* ── Headline Section ── */}
-        <div className="impact-hero-header">
-          <h1 className="impact-main-title">Your Impact Journey</h1>
-          <p className="impact-subtitle">
-            Review your past travels and the positive trace you've left behind.
-          </p>
-        </div>
-
-        {/* ── 3 High-Impact KPI Stat Cards ── */}
-        <div className="impact-stats-grid">
-          {/* Card 1: Total CO2 Saved */}
-          <div className="impact-stat-card">
-            <div className="stat-card-top">
-              <div className="stat-icon-emblem green">
-                <Icon name="tree" size={22} />
-              </div>
-              <span className={`stat-badge-pill ${stats.co2BadgeType}`}>{stats.co2BadgeText}</span>
-            </div>
-            <div className="stat-card-body">
-              <div className="stat-label-text">TOTAL CO2 SAVED</div>
-              <div className="stat-number-display green">
-                {stats.totalCO2} <span className="stat-unit">kg</span>
-              </div>
-            </div>
+    <div className="history-page">
+      <div className="history-shell">
+        <header className="history-header">
+          <div className="history-heading">
+            <p className="history-eyebrow">Your archive</p>
+            <h1>Trip history</h1>
+            <p className="history-sub">
+              Every route you have logged, and the carbon it kept out of the air.
+            </p>
           </div>
 
-          {/* Card 2: Total Journeys */}
-          <div className="impact-stat-card">
-            <div className="stat-card-top">
-              <div className="stat-icon-emblem amber">
-                <Icon name="compass" size={22} />
-              </div>
-              <span className="stat-badge-pill neutral">{stats.totalCount > 0 ? `${stats.thisMonthTrips} this month` : '0 this month'}</span>
+          <div className="history-tools">
+            <div className="history-search">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ opacity: 0.5 }}>
+                <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input
+                type="text"
+                placeholder="Search trips"
+                aria-label="Search trips"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="history-search-input"
+              />
             </div>
-            <div className="stat-card-body">
-              <div className="stat-label-text">TOTAL JOURNEYS</div>
-              <div className="stat-number-display">
-                {stats.totalCount}
-              </div>
-            </div>
+            {trips.length > 0 && (
+              <>
+                <button onClick={exportCSV} className="history-icon-btn" title="Export CSV" aria-label="Export trip history as CSV">
+                  <Icon name="download" size={16} />
+                </button>
+                <button onClick={handleClearHistory} className="history-icon-btn danger" title="Clear history" aria-label="Clear trip history">
+                  <Icon name="trash" size={16} />
+                </button>
+              </>
+            )}
           </div>
+        </header>
 
-          {/* Card 3: Primary Mode */}
-          <div className="impact-stat-card">
-            <div className="stat-card-top">
-              <div className="stat-icon-emblem blue">
-                <Icon name={stats.primaryMode.toLowerCase() === 'walking' ? 'walking' : 'cycling'} size={22} />
-              </div>
-              <span className="stat-badge-pill neutral">{stats.totalCount > 0 ? `${stats.primaryPct}% of trips` : '0 trips'}</span>
-            </div>
-            <div className="stat-card-body">
-              <div className="stat-label-text">PRIMARY MODE</div>
-              <div className="stat-mode-display">
-                {stats.primaryMode}
-              </div>
-            </div>
+        <section className="history-summary" aria-label="Trip totals">
+          <div className="summary-item">
+            <span className="summary-label">CO₂ saved</span>
+            <span className="summary-value">
+              {stats.totalCO2}<span className="summary-unit">kg</span>
+            </span>
+            <span className="summary-note">{stats.co2BadgeText}</span>
           </div>
-        </div>
+          <div className="summary-item">
+            <span className="summary-label">Journeys</span>
+            <span className="summary-value">{stats.totalCount}</span>
+            <span className="summary-note">
+              {stats.totalCount > 0 ? `${stats.thisMonthTrips} this month` : 'None logged yet'}
+            </span>
+          </div>
+          <div className="summary-item">
+            <span className="summary-label">Primary mode</span>
+            <span className="summary-value summary-value-text">{stats.primaryMode}</span>
+            <span className="summary-note">
+              {stats.totalCount > 0 ? `${stats.primaryPct}% of trips` : 'No mode yet'}
+            </span>
+          </div>
+        </section>
 
         {/* ── Recent Journeys Section ── */}
-        <div className="recent-journeys-section">
-          <div className="recent-journeys-header">
-            <h2 className="recent-title">Recent Journeys</h2>
+        <section className="history-recent">
+          <div className="history-recent-head">
+            <div>
+              <h2>Recent journeys</h2>
+              <p>
+                {filteredTrips.length} {filteredTrips.length === 1 ? 'trip' : 'trips'}
+                {activeFilter !== 'all' || searchQuery.trim() ? ' in this view' : ' logged'}
+              </p>
+            </div>
 
-            {/* Filter Pills */}
-            <div className="mode-filter-pills">
+            <div className="history-filters" role="group" aria-label="Filter trips by mode">
               {['all', 'walking', 'cycling', 'driving', 'transit'].map((mode) => (
                 <button
                   key={mode}
-                  className={`filter-pill-btn ${activeFilter === mode ? 'active' : ''}`}
+                  className={activeFilter === mode ? 'active' : ''}
                   onClick={() => setActiveFilter(mode)}
+                  aria-pressed={activeFilter === mode}
                 >
-                  {mode === 'all' ? 'All Modes' : MODE_META[mode]?.label || mode}
+                  {mode === 'all' ? 'All' : MODE_META[mode]?.label || mode}
                 </button>
               ))}
             </div>
@@ -409,610 +427,749 @@ const TripHistory = ({ user }) => {
 
           {/* Trip Cards List */}
           {loading ? (
-            <div className="impact-loading-skeleton">
-              {[1, 2, 3].map(i => (
-                <div key={i} className="skeleton-trip-card" />
+            <div className="history-skeleton" aria-label="Loading trips" aria-busy="true">
+              {[1, 2, 3, 4].map(i => (
+                <div key={i} className="skeleton-row">
+                  <div className="skeleton-thumb" />
+                  <div className="skeleton-copy">
+                    <span className="skeleton-line short" />
+                    <span className="skeleton-line" />
+                    <span className="skeleton-line medium" />
+                  </div>
+                </div>
               ))}
             </div>
           ) : filteredTrips.length === 0 ? (
-            <div className="impact-empty-card">
-              <div className="empty-icon-wrap">
-                <Icon name="leaf" size={32} />
+            <div className={`history-empty ${trips.length === 0 ? 'has-guide' : ''}`}>
+              <div className="history-empty-copy">
+                <h3>{trips.length === 0 ? 'No journeys yet' : 'No trips in this view'}</h3>
+                <p>
+                  {trips.length === 0
+                    ? 'Plan a route to start a record of the distance you cover and the carbon you avoid.'
+                    : 'Try another mode, or clear the search to see the full archive.'}
+                </p>
               </div>
-              <h3 className="empty-title">No Journeys Recorded Yet</h3>
-              <p className="empty-desc">
-                Plan your first eco-friendly journey to begin tracking your positive carbon offset.
-              </p>
-              <button onClick={() => navigate('/')} className="empty-cta-btn">
-                Plan a Route
+
+              {trips.length === 0 && (
+                <div className="history-empty-guide" aria-label="What a logged trip records">
+                  <div>
+                    <p><strong>Mode and route</strong>How you travelled, and the ground you took.</p>
+                  </div>
+                  <div>
+                    <p><strong>Distance</strong>Every kilometre, added to your running total.</p>
+                  </div>
+                  <div>
+                    <p><strong>Carbon</strong>CO₂ avoided against the same trip by car.</p>
+                  </div>
+                </div>
+              )}
+
+              <button
+                onClick={() => {
+                  if (trips.length === 0) navigate('/');
+                  else { setSearchQuery(''); setActiveFilter('all'); }
+                }}
+                className="history-empty-cta"
+              >
+                {trips.length === 0 ? 'Plan a route' : 'Clear filters'}
               </button>
             </div>
           ) : (
-            <div className="journey-cards-list">
+            <div className="trip-list">
               {filteredTrips.map((trip, idx) => {
                 const modeMeta = MODE_META[trip.mode?.toLowerCase()] || MODE_META.cycling;
-                const tripTitle = `${trip.originName?.split(',')[0]} to ${trip.destinationName?.split(',')[0]}`;
+                const origin = trip.originName?.split(',')[0] || 'Unknown origin';
+                const destination = trip.destinationName?.split(',')[0] || 'Unknown destination';
+                const thumb = tripMapUrl(trip);
+                const co2 = parseFloat(trip.co2Saved) || 0;
+                const minutes = trip.duration
+                  ? Math.round(parseFloat(trip.duration))
+                  : Math.max(1, Math.round((trip.durationSeconds || 60) / 60));
+                const distance = parseFloat(trip.distance);
 
                 return (
-                  <div key={trip._id || idx} className="journey-card">
-                    {/* Left snapshot thumbnail / map tile preview */}
-                    <div className="journey-map-thumbnail">
-                      <div className="thumb-map-pattern">
-                        <Icon name="mapPin" size={24} />
+                  <article key={trip._id || idx} className="trip-card">
+                    <div className="trip-thumb">
+                      {thumb ? (
+                        <img src={thumb} alt={`Map of ${origin} to ${destination}`} loading="lazy" />
+                      ) : (
+                        <div className="trip-thumb-fallback" aria-hidden="true" />
+                      )}
+                      <span className="trip-mode-badge" title={modeMeta.label}>
+                        <Icon name={modeMeta.icon} size={13} />
+                      </span>
+                    </div>
+
+                    <div className="trip-body">
+                      <div className="trip-meta">
+                        <time>{formatDate(trip.date)}</time>
+                        <span className="trip-mode-label">{modeMeta.label}</span>
                       </div>
-                      <div className="thumb-mode-badge">
-                        <Icon name={modeMeta.icon} size={14} />
+
+                      <h3 className="trip-title">
+                        {origin}
+                        <span className="trip-arrow"><ArrowRight /></span>
+                        {destination}
+                      </h3>
+
+                      <div className="trip-stats">
+                        <span className="trip-stat">
+                          <Icon name="clock" size={14} />
+                          {minutes} min
+                        </span>
+                        {Number.isFinite(distance) && distance > 0 && (
+                          <span className="trip-stat">{distance.toFixed(1)} km</span>
+                        )}
+                        <span className="trip-co2">
+                          {co2 > 0 ? `${co2.toFixed(2)} kg CO₂ saved` : '0.00 kg CO₂'}
+                        </span>
                       </div>
                     </div>
 
-                    {/* Middle Details */}
-                    <div className="journey-content">
-                      <div className="journey-meta-row">
-                        <div className="journey-timestamp">
-                          <span className="dot-indicator" />
-                          <span>{formatDate(trip.date)}</span>
-                        </div>
-                        <span className="journey-eco-tag">{modeMeta.badge}</span>
-                      </div>
-
-                      <h3 className="journey-title">{tripTitle}</h3>
-
-                      <div className="journey-waypoints">
-                        <span className="waypoint-origin">{trip.originName?.split(',')[0]}</span>
-                        <span className="waypoint-sep">···</span>
-                        <span className="waypoint-dest">{trip.destinationName?.split(',')[0]}</span>
-                      </div>
-
-                      <div className="journey-telemetry">
-                        <div className="telemetry-item">
-                          <Icon name="clock" size={15} />
-                          <span>{trip.duration ? `${trip.duration} min` : (trip.durationSeconds ? `${Math.max(1, Math.round(trip.durationSeconds / 60))} min` : '1 min')}</span>
-                        </div>
-                        <div className="telemetry-item eco">
-                          <Icon name="leaf" size={15} />
-                          <span>{parseFloat(trip.co2Saved) > 0 ? `-${parseFloat(trip.co2Saved).toFixed(2)} kg CO2` : '0.0 kg CO2'}</span>
-                        </div>
-                        {trip.distance ? (
-                          <div className="telemetry-item">
-                            <span>{parseFloat(trip.distance).toFixed(1)} km</span>
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {/* Right Action Button */}
-                    <div className="journey-actions">
-                      <button
-                        onClick={() => handleRepeatTrip(trip)}
-                        className="view-details-btn"
-                        title="Repeat or View Details"
-                      >
-                        View Details
-                      </button>
-                    </div>
-                  </div>
+                    <button
+                      onClick={() => handleRepeatTrip(trip)}
+                      className="trip-repeat"
+                      aria-label={`Plan this route again: ${origin} to ${destination}`}
+                    >
+                      Repeat route
+                      <ArrowRight />
+                    </button>
+                  </article>
                 );
               })}
             </div>
           )}
-        </div>
+        </section>
       </div>
 
       <style>{`
-        .impact-page-wrapper {
-          min-height: 100vh;
+        .history-page {
+          min-height: 100%;
+          padding: clamp(1.5rem, 3.2vw, 2.75rem) clamp(1rem, 3.2vw, 2.75rem) 5rem;
           background: var(--bg-primary, #FBF9F4);
           color: var(--text-primary, #1C281F);
-          padding: 1.5rem 2.5rem 3rem;
-          box-sizing: border-box;
-          font-family: 'Plus Jakarta Sans', sans-serif;
+          font-family: 'Outfit', system-ui, sans-serif;
         }
 
-        /* ── Top Bar ── */
-        .impact-top-bar {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 2rem;
-          padding-bottom: 1.25rem;
-          border-bottom: 1.5px solid var(--border-color, #EAE4DA);
-        }
-
-        .impact-top-title {
-          font-family: 'Newsreader', Georgia, serif;
-          font-size: 1.25rem;
-          font-weight: 700;
-          color: var(--primary, #4A7C59);
-        }
-
-        .impact-top-actions {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-        }
-
-        .impact-search-input-wrap {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
-          background: var(--bg-secondary, #FFFFFF);
-          border: 1.5px solid var(--border-color, #EAE4DA);
-          border-radius: 9999px;
-          padding: 0.45rem 1rem;
-          width: 240px;
-          transition: border-color 0.2s ease;
-        }
-
-        .impact-search-input-wrap:focus-within {
-          border-color: var(--primary, #4A7C59);
-        }
-
-        .impact-search-input {
-          background: transparent;
-          border: none;
-          outline: none;
-          font-family: inherit;
-          font-size: 0.85rem;
-          color: var(--text-primary, #1C281F);
+        .history-shell {
           width: 100%;
-        }
-
-        .impact-action-btn {
-          width: 36px;
-          height: 36px;
-          border-radius: 50%;
-          border: 1.5px solid var(--border-color, #EAE4DA);
-          background: var(--bg-secondary, #FFFFFF);
-          color: var(--text-secondary, #5F7163);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          cursor: pointer;
-          transition: all 0.2s ease;
-        }
-
-        .impact-action-btn:hover {
-          border-color: var(--primary, #4A7C59);
-          color: var(--primary, #4A7C59);
-          background: var(--primary-soft, #E8EFE9);
-        }
-
-        .impact-action-btn.danger:hover {
-          border-color: #EF4444;
-          color: #EF4444;
-          background: #FEE2E2;
-        }
-
-        /* ── Container ── */
-        .impact-container {
-          max-width: 1120px;
-          margin: 0 auto;
-          display: flex;
-          flex-direction: column;
-          gap: 2.25rem;
-        }
-
-        .impact-hero-header {
-          display: flex;
-          flex-direction: column;
-          gap: 0.4rem;
-        }
-
-        .impact-main-title {
-          font-family: 'Newsreader', Georgia, serif;
-          font-size: 2.5rem;
-          font-weight: 700;
-          color: var(--text-primary, #1C281F);
-          letter-spacing: -0.02em;
+          max-width: none;
           margin: 0;
         }
 
-        .impact-subtitle {
-          font-size: 1rem;
-          color: var(--text-secondary, #5F7163);
-          margin: 0;
-        }
-
-        /* ── Stat Cards Grid ── */
-        .impact-stats-grid {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 1.5rem;
-        }
-
-        .impact-stat-card {
-          background: var(--bg-secondary, #FFFFFF);
-          border: 1.5px solid var(--border-color, #EAE4DA);
-          border-radius: 20px;
-          padding: 1.5rem;
+        /* ── Header ── */
+        .history-header {
           display: flex;
-          flex-direction: column;
+          align-items: flex-end;
           justify-content: space-between;
-          min-height: 140px;
-          box-shadow: 0 4px 16px rgba(28, 40, 31, 0.03);
-          transition: transform 0.2s ease, box-shadow 0.2s ease;
+          gap: 2rem;
+          flex-wrap: wrap;
+          padding-bottom: 1.4rem;
+          border-bottom: 1px solid var(--border-color);
         }
 
-        .impact-stat-card:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 8px 24px rgba(28, 40, 31, 0.06);
-        }
-
-        .stat-card-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 1.25rem;
-        }
-
-        .stat-icon-emblem {
-          width: 44px;
-          height: 44px;
-          border-radius: 50%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-
-        .stat-icon-emblem.green {
-          background: #EAF1EB;
-          color: #4A7C59;
-        }
-
-        .stat-icon-emblem.amber {
-          background: #FEF3C7;
-          color: #D97706;
-        }
-
-        .stat-icon-emblem.blue {
-          background: #EFF6FF;
-          color: #2563EB;
-        }
-
-        .stat-badge-pill {
+        .history-eyebrow {
+          margin: 0 0 0.4rem;
           font-size: 0.75rem;
-          font-weight: 700;
-          padding: 0.25rem 0.65rem;
-          border-radius: 9999px;
-        }
-
-        .stat-badge-pill.green {
-          background: #EAF1EB;
-          color: #2D5334;
-        }
-
-        .stat-badge-pill.neutral {
-          background: var(--bg-input, #F3EFE8);
-          color: var(--text-secondary, #5F7163);
-        }
-
-        .stat-label-text {
-          font-size: 0.72rem;
-          font-weight: 800;
-          color: var(--text-secondary, #5F7163);
+          font-weight: 600;
           letter-spacing: 0.08em;
           text-transform: uppercase;
-          margin-bottom: 0.35rem;
-        }
-
-        .stat-number-display {
-          font-family: 'Newsreader', Georgia, serif;
-          font-size: 2.2rem;
-          font-weight: 700;
-          color: var(--text-primary, #1C281F);
-          line-height: 1;
-        }
-
-        .stat-number-display.green {
-          color: var(--primary, #4A7C59);
-        }
-
-        .stat-unit {
-          font-family: 'Plus Jakarta Sans', sans-serif;
-          font-size: 1.1rem;
-          font-weight: 600;
-          color: var(--text-secondary, #5F7163);
-        }
-
-        .stat-mode-display {
-          font-family: 'Newsreader', Georgia, serif;
-          font-size: 2.1rem;
-          font-weight: 700;
-          color: var(--text-primary, #1C281F);
-          line-height: 1;
-        }
-
-        /* ── Recent Journeys ── */
-        .recent-journeys-section {
-          display: flex;
-          flex-direction: column;
-          gap: 1.25rem;
-        }
-
-        .recent-journeys-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 1rem;
-        }
-
-        .recent-title {
-          font-family: 'Newsreader', Georgia, serif;
-          font-size: 1.6rem;
-          font-weight: 700;
-          color: var(--text-primary, #1C281F);
-          margin: 0;
-        }
-
-        .mode-filter-pills {
-          display: flex;
-          gap: 0.5rem;
-          overflow-x: auto;
-        }
-
-        .filter-pill-btn {
-          padding: 0.4rem 0.9rem;
-          border-radius: 9999px;
-          border: 1.5px solid var(--border-color, #EAE4DA);
-          background: var(--bg-secondary, #FFFFFF);
-          color: var(--text-secondary, #5F7163);
-          font-family: inherit;
-          font-size: 0.82rem;
-          font-weight: 600;
-          cursor: pointer;
-          transition: all 0.2s ease;
-          white-space: nowrap;
-        }
-
-        .filter-pill-btn:hover {
-          border-color: var(--primary, #4A7C59);
-          color: var(--primary, #4A7C59);
-        }
-
-        .filter-pill-btn.active {
-          background: var(--primary, #4A7C59);
-          color: #FFFFFF;
-          border-color: var(--primary, #4A7C59);
-          box-shadow: 0 2px 8px var(--primary-glow);
-        }
-
-        /* ── Journey Cards ── */
-        .journey-cards-list {
-          display: flex;
-          flex-direction: column;
-          gap: 1rem;
-        }
-
-        .journey-card {
-          background: var(--bg-secondary, #FFFFFF);
-          border: 1.5px solid var(--border-color, #EAE4DA);
-          border-radius: 20px;
-          padding: 1.25rem 1.5rem;
-          display: flex;
-          align-items: center;
-          gap: 1.5rem;
-          box-shadow: 0 4px 14px rgba(28, 40, 31, 0.03);
-          transition: all 0.2s ease;
-        }
-
-        .journey-card:hover {
-          border-color: var(--primary, #4A7C59);
-          box-shadow: 0 6px 20px rgba(74, 124, 89, 0.08);
-          transform: translateY(-1px);
-        }
-
-        .journey-map-thumbnail {
-          width: 72px;
-          height: 72px;
-          border-radius: 16px;
-          background: #EAF1EB;
-          position: relative;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-          color: #7DAF87;
-          border: 1px solid var(--border-color, #EAE4DA);
-          overflow: hidden;
-        }
-
-        .thumb-mode-badge {
-          position: absolute;
-          bottom: 4px;
-          right: 4px;
-          width: 22px;
-          height: 22px;
-          border-radius: 50%;
-          background: #FFFFFF;
-          color: var(--primary, #4A7C59);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
-        }
-
-        .journey-content {
-          flex: 1;
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-          gap: 0.35rem;
-        }
-
-        .journey-meta-row {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-        }
-
-        .journey-timestamp {
-          display: flex;
-          align-items: center;
-          gap: 0.4rem;
-          font-size: 0.8rem;
-          font-weight: 600;
-          color: var(--text-secondary, #5F7163);
-        }
-
-        .dot-indicator {
-          width: 6px;
-          height: 6px;
-          border-radius: 50%;
-          background: #4A7C59;
-        }
-
-        .journey-eco-tag {
-          font-size: 0.72rem;
-          font-weight: 700;
-          padding: 0.15rem 0.55rem;
-          border-radius: 9999px;
-          background: #EAF1EB;
-          color: #2D5334;
-        }
-
-        .journey-title {
-          font-size: 1.1rem;
-          font-weight: 700;
-          color: var(--text-primary, #1C281F);
-          margin: 0;
-        }
-
-        .journey-waypoints {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
-          font-size: 0.85rem;
-          color: var(--text-secondary, #5F7163);
-        }
-
-        .waypoint-sep {
-          letter-spacing: 0.1em;
           color: var(--text-muted, #95A599);
         }
 
-        .journey-telemetry {
+        .history-heading h1 {
+          margin: 0;
+          font-family: 'Newsreader', Georgia, serif;
+          font-size: clamp(2.35rem, 4vw, 3.4rem);
+          font-weight: 500;
+          line-height: 0.98;
+          letter-spacing: -0.03em;
+          color: var(--text-primary);
+        }
+
+        .history-sub {
+          max-width: 52ch;
+          margin: 0.6rem 0 0;
+          font-size: 0.96rem;
+          line-height: 1.5;
+          color: var(--text-secondary);
+        }
+
+        .history-tools {
           display: flex;
           align-items: center;
-          gap: 1.25rem;
-          margin-top: 0.25rem;
+          gap: 0.5rem;
+          padding-bottom: 2px;
         }
 
-        .telemetry-item {
+        .history-search {
+          width: 260px;
+          height: 40px;
           display: flex;
           align-items: center;
-          gap: 0.35rem;
-          font-size: 0.85rem;
-          font-weight: 600;
-          color: var(--text-secondary, #5F7163);
+          gap: 0.45rem;
+          padding: 0 0.7rem;
+          border: 1px solid var(--border-color);
+          border-radius: 8px;
+          background: var(--bg-card);
+          color: var(--text-secondary);
+          transition: border-color 150ms ease, box-shadow 150ms ease;
         }
 
-        .telemetry-item.eco {
-          color: var(--primary, #4A7C59);
-          font-weight: 700;
+        .history-search:focus-within {
+          border-color: var(--primary);
+          box-shadow: 0 0 0 3px var(--primary-glow);
         }
 
-        .journey-actions {
-          flex-shrink: 0;
+        .history-page .history-search input.history-search-input {
+          width: 100%;
+          height: 100%;
+          padding: 0;
+          border: 0;
+          border-radius: 0;
+          outline: 0;
+          background: transparent;
+          color: var(--text-primary);
+          font: inherit;
+          font-size: 0.9rem;
+          box-shadow: none;
         }
 
-        .view-details-btn {
+        .history-page .history-search input.history-search-input:focus {
+          border: 0;
+          background: transparent;
+          box-shadow: none;
+        }
+
+        .history-page .history-search input.history-search-input::placeholder {
+          color: var(--text-placeholder, #B2BFB5);
+        }
+
+        .history-icon-btn {
+          width: 38px;
           height: 38px;
-          padding: 0 1.25rem;
-          border-radius: 9999px;
-          border: 1.5px solid var(--border-color, #EAE4DA);
-          background: var(--bg-input, #F3EFE8);
-          color: var(--text-primary, #1C281F);
-          font-family: inherit;
-          font-size: 0.85rem;
-          font-weight: 700;
+          border: 1px solid var(--border-color);
+          border-radius: 8px;
+          background: transparent;
+          color: var(--text-secondary);
+          display: grid;
+          place-items: center;
           cursor: pointer;
-          transition: all 0.2s ease;
+          transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
         }
 
-        .view-details-btn:hover {
-          background: var(--primary, #4A7C59);
-          color: #FFFFFF;
-          border-color: var(--primary, #4A7C59);
-          box-shadow: 0 4px 12px var(--primary-glow);
+        .history-icon-btn:hover {
+          background: var(--hover-bg);
+          border-color: var(--primary);
+          color: var(--primary);
         }
 
-        .impact-empty-card {
-          background: var(--bg-secondary, #FFFFFF);
-          border: 1.5px solid var(--border-color, #EAE4DA);
-          border-radius: 20px;
-          padding: 3.5rem 2rem;
-          text-align: center;
+        .history-icon-btn.danger:hover {
+          border-color: var(--red);
+          color: var(--red);
+          background: rgba(220, 38, 38, 0.06);
+        }
+
+        /* ── Summary strip ── */
+        .history-summary {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          border-bottom: 1px solid var(--border-color);
+        }
+
+        .summary-item {
           display: flex;
           flex-direction: column;
-          align-items: center;
-          gap: 0.75rem;
+          gap: 0.28rem;
+          padding: 1.35rem 2rem 1.45rem;
+          border-left: 1px solid var(--border-color);
+          min-width: 0;
         }
 
-        .empty-icon-wrap {
-          width: 64px;
-          height: 64px;
-          border-radius: 50%;
-          background: #EAF1EB;
-          color: #4A7C59;
+        .summary-item:first-child {
+          padding-left: 0;
+          border-left: 0;
+        }
+
+        .summary-label {
+          display: block;
+          margin-bottom: 0.45rem;
+          font-size: 0.72rem;
+          font-weight: 600;
+          letter-spacing: 0.01em;
+          color: var(--text-muted, #95A599);
+        }
+
+        .summary-value {
+          font-family: 'Newsreader', Georgia, serif;
+          font-size: clamp(2rem, 3.4vw, 2.7rem);
+          font-weight: 500;
+          line-height: 1;
+          letter-spacing: -0.02em;
+          color: var(--text-primary);
+          font-variant-numeric: tabular-nums;
+        }
+
+        .summary-value-text {
+          font-size: clamp(1.55rem, 2.7vw, 2.15rem);
+        }
+
+        .summary-unit {
+          margin-left: 0.35rem;
+          font-family: 'Outfit', sans-serif;
+          font-size: 0.86rem;
+          font-weight: 500;
+          letter-spacing: 0;
+          color: var(--text-secondary);
+        }
+
+        .summary-note {
+          font-size: 0.84rem;
+          color: var(--text-secondary);
+        }
+
+        /* ── Recent journeys ── */
+        .history-recent {
+          margin-top: 1.85rem;
+        }
+
+        .history-recent-head {
+          display: flex;
+          align-items: flex-end;
+          justify-content: space-between;
+          gap: 1rem;
+          flex-wrap: wrap;
+          margin-bottom: 0.6rem;
+        }
+
+        .history-recent-head h2 {
+          margin: 0;
+          font-family: 'Newsreader', Georgia, serif;
+          font-size: 1.8rem;
+          font-weight: 500;
+          letter-spacing: -0.02em;
+          color: var(--text-primary);
+        }
+
+        .history-recent-head p {
+          margin: 0.2rem 0 0;
+          font-size: 0.84rem;
+          color: var(--text-secondary);
+        }
+
+        .history-filters {
+          display: flex;
+          gap: 0.5rem;
+          flex-wrap: wrap;
+          overflow-x: auto;
+          scrollbar-width: none;
+        }
+
+        .history-filters::-webkit-scrollbar { display: none; }
+
+        .history-filters button {
+          position: relative;
+          padding: 0.58rem 0.95rem;
+          border: 1px solid var(--border-color);
+          border-radius: 999px;
+          background: var(--primary-soft);
+          color: var(--primary);
+          font: inherit;
+          font-size: 0.86rem;
+          font-weight: 600;
+          line-height: 1;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: color 150ms ease, background 150ms ease, border-color 150ms ease;
+        }
+
+        .history-filters button:hover {
+          color: var(--primary-hover);
+          border-color: var(--primary);
+        }
+
+        .history-filters button.active {
+          color: var(--text-inverse);
+          background: var(--primary);
+          border-color: var(--primary);
+          font-weight: 600;
+        }
+
+        .history-filters button.active::after { content: none; }
+
+        /* ── Trip rows ── */
+        .trip-list {
+          border-top: 1px solid var(--border-color);
+        }
+
+        .trip-card {
+          display: grid;
+          grid-template-columns: 104px minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 1.35rem;
+          padding: 1rem 0;
+          border-bottom: 1px solid var(--border-color);
+        }
+
+        .trip-thumb {
+          position: relative;
+          width: 104px;
+          height: 80px;
+          border-radius: 8px;
+          overflow: hidden;
+          background: var(--bg-input);
+          border: 1px solid var(--border-color);
+        }
+
+        .trip-thumb img {
+          display: block;
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          filter: saturate(0.9);
+          transition: transform 320ms ease;
+        }
+
+        .trip-card:hover .trip-thumb img { transform: scale(1.035); }
+
+        .trip-thumb-fallback {
+          position: absolute;
+          inset: 0;
+          background:
+            radial-gradient(120% 90% at 18% 8%, transparent 57%, var(--border-color) 58%, transparent 59%),
+            radial-gradient(90% 80% at 84% 92%, transparent 51%, var(--border-color) 52%, transparent 53%),
+            var(--bg-input);
+        }
+
+        .trip-mode-badge {
+          position: absolute;
+          left: 6px;
+          bottom: 6px;
+          width: 22px;
+          height: 22px;
+          display: grid;
+          place-items: center;
+          border: 1px solid var(--border-color);
+          border-radius: 5px;
+          background: var(--bg-card);
+          color: var(--primary);
+        }
+
+        .trip-body {
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 0.18rem;
+        }
+
+        .trip-meta {
           display: flex;
           align-items: center;
-          justify-content: center;
-          margin-bottom: 0.5rem;
+          gap: 0.7rem;
+          min-width: 0;
         }
 
-        .empty-title {
-          font-family: 'Newsreader', Georgia, serif;
-          font-size: 1.4rem;
-          font-weight: 700;
+        .trip-meta time {
+          font-size: 0.8rem;
+          color: var(--text-muted, #95A599);
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+
+        .trip-mode-label {
+          font-size: 0.72rem;
+          font-weight: 600;
+          letter-spacing: 0.01em;
+          color: var(--primary);
+        }
+
+        .trip-title {
           margin: 0;
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          font-family: 'Outfit', sans-serif;
+          font-size: 1.08rem;
+          font-weight: 500;
+          letter-spacing: -0.01em;
+          line-height: 1.3;
+          color: var(--text-primary);
+          transition: color 150ms ease;
         }
 
-        .empty-desc {
-          font-size: 0.92rem;
-          color: var(--text-secondary, #5F7163);
-          max-width: 380px;
-          margin: 0;
+        .trip-card:hover .trip-title { color: var(--primary); }
+
+        .trip-arrow {
+          display: inline-flex;
+          margin: 0 0.45rem;
+          color: var(--text-muted, #95A599);
         }
 
-        .empty-cta-btn {
-          margin-top: 0.75rem;
-          height: 42px;
-          padding: 0 1.5rem;
-          border-radius: 9999px;
-          border: none;
-          background: var(--primary, #4A7C59);
-          color: #FFFFFF;
-          font-family: inherit;
-          font-size: 0.9rem;
-          font-weight: 700;
+        .trip-stats {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 1rem;
+          margin-top: 0.16rem;
+          font-size: 0.84rem;
+          color: var(--text-secondary);
+          font-variant-numeric: tabular-nums;
+        }
+
+        .trip-stat {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.3rem;
+        }
+
+        .trip-co2 {
+          color: var(--primary);
+          font-weight: 600;
+        }
+
+        .trip-repeat {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.4rem;
+          padding: 0.45rem 0;
+          border: 0;
+          background: none;
+          color: var(--primary);
+          font: inherit;
+          font-size: 0.84rem;
+          font-weight: 600;
           cursor: pointer;
-          box-shadow: 0 4px 14px var(--primary-glow);
-          transition: all 0.2s ease;
+          white-space: nowrap;
         }
 
-        .empty-cta-btn:hover {
-          background: var(--primary-hover, #3B6647);
-          transform: translateY(-1px);
+        .trip-repeat svg { transition: transform 180ms ease; }
+        .trip-repeat:hover { color: var(--primary-hover); }
+        .trip-repeat:hover svg { transform: translateX(3px); }
+
+        /* ── Empty ── */
+        .history-empty {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 2rem;
+          padding: 2.4rem 0;
+          border-top: 1px solid var(--border-color);
+          border-bottom: 1px solid var(--border-color);
         }
 
-        @media (max-width: 900px) {
-          .impact-page-wrapper {
-            padding: 1.25rem 1rem;
+        .history-empty.has-guide {
+          grid-template-columns: minmax(0, 1fr) minmax(320px, 0.9fr) auto;
+        }
+
+        .history-empty h3 {
+          margin: 0;
+          font-family: 'Newsreader', Georgia, serif;
+          font-size: 1.6rem;
+          font-weight: 500;
+          color: var(--text-primary);
+        }
+
+        .history-empty p {
+          max-width: 52ch;
+          margin: 0.35rem 0 0;
+          font-size: 0.92rem;
+          line-height: 1.55;
+          color: var(--text-secondary);
+        }
+
+        .history-empty-guide {
+          display: flex;
+          flex-direction: column;
+          gap: 0.75rem;
+          padding-left: 1.25rem;
+          border-left: 1px solid var(--border-color);
+        }
+
+        .history-empty-guide > div {
+          min-width: 0;
+        }
+
+        .history-empty-guide p {
+          margin: 0;
+          max-width: none;
+          font-size: 0.84rem;
+          line-height: 1.45;
+        }
+
+        .history-empty-guide strong {
+          display: block;
+          font-size: 0.86rem;
+          font-weight: 600;
+          color: var(--text-primary);
+        }
+
+        .history-empty-cta {
+          height: 40px;
+          padding: 0 1.1rem;
+          border: 0;
+          border-radius: 8px;
+          background: var(--primary);
+          color: var(--text-inverse);
+          font: inherit;
+          font-size: 0.88rem;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background 150ms ease;
+        }
+
+        .history-empty-cta:hover { background: var(--primary-hover); }
+
+        /* ── Skeleton ── */
+        .history-skeleton {
+          border-top: 1px solid var(--border-color);
+        }
+
+        .skeleton-row {
+          display: grid;
+          grid-template-columns: 104px minmax(0, 1fr);
+          align-items: center;
+          gap: 1.35rem;
+          padding: 1rem 0;
+          border-bottom: 1px solid var(--border-color);
+        }
+
+        .skeleton-thumb {
+          width: 104px;
+          height: 80px;
+          border-radius: 8px;
+          background: var(--bg-input);
+          animation: historyPulse 1.4s ease-in-out infinite;
+        }
+
+        .skeleton-copy {
+          display: flex;
+          flex-direction: column;
+          gap: 0.45rem;
+        }
+
+        .skeleton-line {
+          width: 34%;
+          height: 9px;
+          border-radius: 4px;
+          background: var(--bg-input);
+          animation: historyPulse 1.4s ease-in-out infinite;
+        }
+
+        .skeleton-line.short { width: 20%; }
+        .skeleton-line.medium { width: 46%; }
+
+        @keyframes historyPulse {
+          0%, 100% { opacity: 0.55; }
+          50% { opacity: 1; }
+        }
+
+        .history-page button:focus-visible,
+        .history-page a:focus-visible {
+          outline: 2px solid var(--primary);
+          outline-offset: 2px;
+        }
+
+        @media (max-width: 1180px) {
+          .history-empty.has-guide { grid-template-columns: minmax(0, 1fr) auto; }
+
+          .history-empty-guide {
+            grid-column: 1 / -1;
+            grid-row: 2;
+            flex-direction: row;
+            flex-wrap: wrap;
+            gap: 0.85rem 2rem;
+            padding: 1rem 0 0;
+            border-left: 0;
+            border-top: 1px solid var(--border-color);
           }
-          .impact-stats-grid {
-            grid-template-columns: 1fr;
+
+          .history-empty-guide > div { flex: 1 1 220px; }
+
+          .history-empty-cta {
+            grid-column: 2;
+            grid-row: 1;
+            justify-self: end;
           }
-          .journey-card {
+        }
+
+        @media (max-width: 820px) {
+          .history-page { padding: 1.35rem 1.1rem 3.5rem; }
+
+          .history-header {
+            align-items: flex-start;
+            gap: 1.15rem;
+            padding-bottom: 1.1rem;
+          }
+
+          .history-heading h1 { font-size: clamp(2.1rem, 8vw, 2.7rem); }
+
+          .history-tools { width: 100%; }
+          .history-search { flex: 1; width: auto; }
+
+          .history-empty,
+          .history-empty.has-guide { grid-template-columns: 1fr; gap: 1.2rem; }
+
+          .history-empty-guide { grid-column: 1; grid-row: auto; padding-top: 0.9rem; }
+
+          .history-empty-cta {
+            grid-column: 1;
+            grid-row: auto;
+            justify-self: start;
+          }
+
+          .summary-item { padding: 1.1rem 1rem 1.2rem; }
+          .summary-value { font-size: 2rem; }
+
+          .trip-card {
+            grid-template-columns: 84px minmax(0, 1fr);
+            gap: 1rem;
+            padding: 0.9rem 0;
+          }
+
+          .trip-thumb { width: 84px; height: 72px; }
+
+          .trip-repeat {
+            grid-column: 2;
+            justify-self: start;
+            padding: 0.1rem 0 0.15rem;
+          }
+
+          .history-empty {
             flex-direction: column;
             align-items: flex-start;
+            gap: 1rem;
+            padding: 1.6rem 0;
           }
-          .journey-actions {
-            width: 100%;
-          }
-          .view-details-btn {
-            width: 100%;
-          }
+
+          .skeleton-row { grid-template-columns: 84px 1fr; gap: 1rem; }
+          .skeleton-thumb { width: 84px; height: 72px; }
+        }
+
+        @media (max-width: 560px) {
+          .history-heading h1 { font-size: 2.15rem; }
+
+          .summary-item { padding: 0.9rem 0.7rem 1rem; }
+          .summary-item:first-child { padding-left: 0; }
+          .summary-label { font-size: 0.68rem; letter-spacing: 0.01em; }
+          .summary-value { font-size: 1.65rem; }
+          .summary-value-text { font-size: 1.25rem; }
+          .summary-note { font-size: 0.7rem; }
+
+          .history-recent-head { align-items: flex-start; }
+          .history-filters { gap: 0.45rem; width: 100%; }
+
+          .trip-title { font-size: 0.95rem; }
+          .trip-meta { flex-wrap: wrap; gap: 0.4rem; }
+          .trip-stats { gap: 0.7rem; font-size: 0.72rem; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .trip-thumb img,
+          .trip-repeat svg,
+          .trip-title { transition: none; }
+          .skeleton-thumb,
+          .skeleton-line { animation: none; }
         }
       `}</style>
     </div>

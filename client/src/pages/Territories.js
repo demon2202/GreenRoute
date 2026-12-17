@@ -1461,7 +1461,7 @@ const Territories = ({ user, theme }) => {
             <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--primary, #10b981)' }}>
               {(userStats.areaOwned || 0).toFixed(2)}
             </span>
-            <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-secondary, #64748b)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>km²</span>
+            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-secondary, #64748b)', letterSpacing: '0.01em' }}>km²</span>
           </div>
 
           {/* Tracking toggle button */}
@@ -1597,7 +1597,7 @@ const Territories = ({ user, theme }) => {
                   </div>
                 </div>
 
-                <div className="cell-details-divider" style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', margin: '12px 0 6px' }}>DEFENSE TELEMETRY</div>
+                <div className="cell-details-divider" style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.01em', margin: '12px 0 6px' }}>Defense telemetry</div>
 
                 <div className="row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', fontWeight: 700, marginBottom: 4 }}>
                   <span style={{ color: 'var(--text-secondary)' }}>Defense Strength:</span>
