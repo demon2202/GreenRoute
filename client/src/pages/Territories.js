@@ -1024,9 +1024,27 @@ const Territories = ({ user, theme }) => {
         // err.code: 1 = PERMISSION_DENIED, 2 = POSITION_UNAVAILABLE, 3 = TIMEOUT
         if (err.code === 1) {
           setErrorMsg('Location access denied. Please allow location permission in your browser settings.');
-        } else if (err.code === 2) {
+          if (watchIdRef.current !== null) {
+            navigator.geolocation.clearWatch(watchIdRef.current);
+            watchIdRef.current = null;
+          }
+          if (watchdogIntervalRef.current) {
+            clearInterval(watchdogIntervalRef.current);
+            watchdogIntervalRef.current = null;
+          }
+          setIsTracking(false);
+          releaseWakeLock();
+          stopSilentAudio();
+          return;
+        }
+        if (err.code === 2) {
+          // A transient "signal unavailable" (tunnel, cold start, next fix
+          // pending) should not end the session: the watch is still live and
+          // the next successful fix clears this message.
           setErrorMsg('GPS signal unavailable. Make sure your device GPS is enabled and try again.');
-        } else if (err.code === 3) {
+          return;
+        }
+        if (err.code === 3) {
           // Timeout - don't stop tracking, retry with lower accuracy
           console.warn('GPS timeout, retrying with lower accuracy...');
           if (watchIdRef.current !== null) {
@@ -1397,83 +1415,15 @@ const Territories = ({ user, theme }) => {
           persists in localStorage, only shows once per device. */}
       <TerritoryOnboarding user={user} />
 
-      {/* ── FLOATING MOBILE ACTION BAR (High-visibility, 1-tap GPS & Recenter controls) ──
-          Hidden while the stats drawer is open: the drawer has its own GPS CTA, and
-          the fixed bar used to sit on top of the last feed rows. */}
-      {!mobileExpanded && (
-      <div className="territory-floating-mobile-bar">
-        {/* Main GPS Toggle */}
-        <button
-          type="button"
-          className={`floating-gps-btn ${isTracking ? 'tracking-active' : ''}`}
-          onClick={toggleTracking}
-        >
-          {isTracking ? (
-            <div className="gps-btn-labels">
-              <span className="gps-btn-main">Stop GPS</span>
-              <span className="gps-btn-sub">
-                {activePath.length > 0 ? `${activePath.length} pts logged` : (wakeLockActive ? 'Awake • Live' : 'Active')}
-              </span>
-            </div>
-          ) : (
-            <div className="gps-btn-labels">
-              <span className="gps-btn-main">Start GPS</span>
-              <span className="gps-btn-sub">Conquer Loop</span>
-            </div>
-          )}
-        </button>
-
-        {/* Recenter Location Button */}
-        <button
-          type="button"
-          className="floating-tool-btn"
-          onClick={recenterMap}
-          title="Recenter Map on Your Location"
-        >
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="7" />
-            <line x1="12" y1="1" x2="12" y2="5" />
-            <line x1="12" y1="19" x2="12" y2="23" />
-            <line x1="1" y1="12" x2="5" y2="12" />
-            <line x1="19" y1="12" x2="23" y2="12" />
-          </svg>
-        </button>
-
-        {/* World view toggle */}
-        <button
-          type="button"
-          className={`floating-tool-btn ${viewZoom < 3 ? 'active' : ''}`}
-          onClick={flyWorld}
-          title="World view: see every captured territory"
-          aria-label="World view"
-        >
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M3 12h18" />
-            <path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z" />
-          </svg>
-        </button>
-
-        {/* Stats Drawer Toggle Button */}
-        <button
-          type="button"
-          className={`floating-tool-btn ${mobileExpanded ? 'active' : ''}`}
-          onClick={() => setMobileExpanded(!mobileExpanded)}
-          title="Toggle Territory Stats Drawer"
-        >
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="3" width="7" height="9" rx="2" />
-            <rect x="14" y="3" width="7" height="5" rx="2" />
-            <rect x="14" y="12" width="7" height="9" rx="2" />
-            <rect x="3" y="16" width="7" height="5" rx="2" />
-          </svg>
-        </button>
-      </div>
-      )}
-
       <div className={`territory-sidebar ${mobileExpanded ? 'mobile-expanded' : ''}`}>
         {/* Drag Handle */}
-        <div className="territory-sidebar-handle" onClick={() => setMobileExpanded(!mobileExpanded)} title="Toggle panel" />
+        <button
+          type="button"
+          className="territory-sidebar-handle"
+          onClick={() => setMobileExpanded(!mobileExpanded)}
+          aria-label={mobileExpanded ? 'Collapse territory stats' : 'Expand territory stats'}
+          aria-expanded={mobileExpanded}
+        />
 
         {/* ── MOBILE QUICK-BAR (always visible when collapsed) ── */}
         <div className="territory-mobile-quickbar" onClick={() => setMobileExpanded(!mobileExpanded)}>

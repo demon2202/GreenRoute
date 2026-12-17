@@ -1048,21 +1048,39 @@
   }
 
   .territory-sidebar-handle {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 72px;
+    height: 20px;
+    margin: 1px auto 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .territory-sidebar-handle::before {
+    content: '';
     width: 44px;
     height: 5px;
     background: rgba(148, 163, 184, 0.4);
     border-radius: 999px;
-    margin: 8px auto 4px;
-    cursor: pointer;
-    flex-shrink: 0;
     transition: background 0.2s, transform 0.2s;
   }
 
-  .territory-sidebar-handle:hover,
-  .territory-sidebar-handle:active {
+  .territory-sidebar-handle:hover::before,
+  .territory-sidebar-handle:active::before {
     background: var(--primary, #10b981);
     transform: scaleX(1.2);
+  }
+
+  .territory-sidebar-handle:focus-visible {
+    outline: 2px solid var(--primary, #10b981);
+    outline-offset: 1px;
+    border-radius: 999px;
   }
 
   .territory-mobile-quickbar {
