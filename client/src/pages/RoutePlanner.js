@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import mapboxgl from 'mapbox-gl';
-import MapboxGeocoder from '@mapbox/mapbox-gl-geocoder';
-import '@mapbox/mapbox-gl-geocoder/dist/mapbox-gl-geocoder.css';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import { useUI } from '../components/UIProvider';
+import { readMapStyle } from '../mapTheme';
+import SearchBox from '../components/SearchBox';
+import { invalidateCachedData } from '../utils/cache';
+import '../components/SearchBox.css';
 
 mapboxgl.accessToken = process.env.REACT_APP_MAPBOX_API_KEY;
 
@@ -14,8 +16,8 @@ mapboxgl.accessToken = process.env.REACT_APP_MAPBOX_API_KEY;
 const MODE_META = {
   walking: {
     color:'#4A7C59',
-    label:'Walk',
-    desc:'Zero emissions',
+    label:'Walk / Run',
+    desc:'Active, zero emissions',
     bg:'#EAF1EB',
     co2PerKm:0,
     icon: (
@@ -28,7 +30,7 @@ const MODE_META = {
     mapIcon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"/><path d="m14 12-1-2-3-1-3 3M4 18l4-2v-4M9 13v-3h3l2.5 3M12 16v5M15 21v-4l-2-2"/></svg>`
   },
   cycling: {
-    color:'#2563EB',
+    color:'#3E6B8A',
     label:'Cycle',
     desc:'Fast & green',
     bg:'#EFF6FF',
@@ -58,10 +60,10 @@ const MODE_META = {
     mapIcon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3C13 6.8 11.8 6 10.5 6H8.2C7.5 6 7 6.5 7 7.2v3.3C7 11.2 7.5 11.7 8.2 11.7h1.6c.7 0 1.2-.5 1.2-1.2V9M2 17h10c1.1 0 2-.9 2-2V9"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>`
   },
   transit: {
-    color:'#7C3AED',
+    color:'#2F6F7E',
     label:'Transit',
     desc:'Shared & affordable',
-    bg:'#F5F3FF',
+    bg:'#E8F1F3',
     co2PerKm:0.089,
     icon: (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -73,7 +75,21 @@ const MODE_META = {
   },
 };
 
-/* SVG direction arrows — no emoji, consistent cross-platform */
+const PLANNING_MODES = ['walking', 'cycling', 'transit'];
+const ROUTABLE_MODES = ['walking', 'cycling'];
+const isValidMapCoordinate = (coordinate) =>
+  Array.isArray(coordinate) && coordinate.length >= 2 &&
+  Number.isFinite(coordinate[0]) && Number.isFinite(coordinate[1]) &&
+  Math.abs(coordinate[0]) <= 180 && Math.abs(coordinate[1]) <= 90;
+const getRouteCoordinates = (route) => {
+  const geometry = route?.geometry?.type === 'Feature' ? route.geometry.geometry : route?.geometry;
+  const coordinates = geometry?.type === 'LineString' ? geometry.coordinates : null;
+  return Array.isArray(coordinates) && coordinates.length >= 2 && coordinates.every(isValidMapCoordinate)
+    ? coordinates
+    : null;
+};
+
+/* SVG direction arrows - no emoji, consistent cross-platform */
 function DirectionArrow({ type, modifier, size = 22, color = 'currentColor' }) {
   const s = { width: size, height: size, display: 'block' };
   const p = { fill: 'none', stroke: color, strokeWidth: '2', strokeLinecap: 'round', strokeLinejoin: 'round' };
@@ -92,19 +108,13 @@ function DirectionArrow({ type, modifier, size = 22, color = 'currentColor' }) {
     case 'fork-left':         return <svg style={s} viewBox="0 0 24 24"><path {...p} d="M12 20v-8m0 0-5-5m5 5V4"/></svg>;
     case 'depart':            return <svg style={s} viewBox="0 0 24 24"><circle fill={color} cx="12" cy="12" r="4"/><path {...p} d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>;
     case 'arrive':            return <svg style={s} viewBox="0 0 24 24"><path {...p} d="M12 20V4m0 0-4 4m4-4 4 4"/><rect fill={color} x="8" y="18" width="8" height="2" rx="1"/></svg>;
+    case 'bus':               return <svg style={s} viewBox="0 0 24 24"><rect {...p} x="4" y="3" width="16" height="15" rx="2"/><path {...p} d="M4 10h16M7 18v2M17 18v2M8 14h.01M16 14h.01"/></svg>;
+    case 'walk':              return <svg style={s} viewBox="0 0 24 24"><circle {...p} cx="12" cy="4" r="1.6"/><path {...p} d="m14 11-1.5-2.5L9 10l-2 4M8 21l2.5-6 3 2.5L15 21M11.5 8.5 13 13l3 1.5"/></svg>;
     case 'straight':
     case 'continue':          return <svg style={s} viewBox="0 0 24 24"><path {...p} d="M12 20V4m0 0-4 4m4-4 4 4"/></svg>;
     default:                  return <svg style={s} viewBox="0 0 24 24"><path {...p} d="M12 20V4m0 0-4 4m4-4 4 4"/></svg>;
   }
 }
-
-const CARBON_EQUIVALENTS = [
-  { threshold:0.1, text:(kg)=>`🔋 ${Math.round(kg/0.008)}x phone charges`               },
-  { threshold:0.5, text:(kg)=>`☕ ${Math.round(kg/0.021)} cups of coffee footprint`     },
-  { threshold:1,   text:(kg)=>`🌳 ${(kg/21.7*365).toFixed(1)} days of tree absorption`  },
-  { threshold:5,   text:(kg)=>`🏠 powering a home for ${Math.round(kg/0.9)} hrs`        },
-  { threshold:999, text:(kg)=>`✈️ ${(kg/255).toFixed(2)} hrs of flight emissions saved` },
-];
 
 const KEYBOARD_SHORTCUTS = [
   { key:'Ctrl+Enter', desc:'Find routes' },
@@ -117,16 +127,27 @@ const KEYBOARD_SHORTCUTS = [
   { key:'?',          desc:'Show shortcuts' },
 ];
 
-const SAVED_PLACES_KEY  = 'gr_saved_places';
 const RECENT_ROUTES_KEY = 'gr_recent_routes';
 
 function easeInOutCubic(t) { return t<0.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2; }
 function lerp(a,b,t) { return a+(b-a)*t; }
+const routeMeasureCache = new WeakMap();
 function interpolateRoute(coords,t) {
   if (!coords?.length) return [0,0];
   if (t<=0) return coords[0];
   if (t>=1) return coords[coords.length-1];
-  const n=coords.length-1, i=Math.min(Math.floor(t*n),n-1), r=t*n-i;
+  let measure=routeMeasureCache.get(coords);
+  if (!measure) {
+    const cumulative=[0];
+    for(let i=1;i<coords.length;i++) cumulative.push(cumulative[i-1]+distanceMeters(coords[i-1],coords[i]));
+    measure={cumulative,total:cumulative[cumulative.length-1]||0};
+    routeMeasureCache.set(coords,measure);
+  }
+  const target=t*measure.total;
+  let low=1,high=coords.length-1;
+  while(low<high){const mid=(low+high)>>1;if(measure.cumulative[mid]<target)low=mid+1;else high=mid;}
+  const i=Math.max(0,low-1), segment=measure.cumulative[i+1]-measure.cumulative[i];
+  const r=segment>0?(target-measure.cumulative[i])/segment:0;
   return [lerp(coords[i][0],coords[i+1][0],r), lerp(coords[i][1],coords[i+1][1],r)];
 }
 function getBearing(a,b) {
@@ -148,24 +169,136 @@ const getOrthoDistance = (lat1, lon1, lat2, lon2) => {
 };
 function formatDist(m) { return m<1000?`${Math.round(m)} m`:`${(m/1000).toFixed(1)} km`; }
 function formatDur(s)   { const m=Math.round(s/60); return m<60?`${m} min`:`${Math.floor(m/60)}h ${m%60}m`; }
+function formatMinutes(value) {
+  const total = Math.max(1, Math.round(Number(value) || 0));
+  if (total < 60) return `${total} min`;
+  const hrs = Math.floor(total / 60);
+  const mins = total % 60;
+  return mins ? `${hrs} hr ${mins} min` : `${hrs} hr`;
+}
+function formatKm(value) {
+  const km = Number(value) || 0;
+  return km > 0 && km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`;
+}
 function formatTime(date) { return date.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}); }
 
-function getEcoScore(route) {
-  if (!route) return 0;
-  const co2Score = Math.min((parseFloat(route.co2Saved) || 0) / 2 * 40, 40);
-  const calScore = Math.min((route.calories || 0) / 300 * 30, 30);
-  return Math.round(co2Score + calScore + 30);
+/* ── Transit helpers ──────────────────────────────────────────
+   Nearby stop names are informational only. Without a transit feed,
+   never turn road geometry into invented bus service details. */
+const BUS_STOP_CACHE = new Map();
+
+function distanceMeters(a, b) {
+  const R = 6371000;
+  const dLat = (b[1] - a[1]) * Math.PI / 180;
+  const dLon = (b[0] - a[0]) * Math.PI / 180;
+  const x = Math.sin(dLat / 2) ** 2
+    + Math.cos(a[1] * Math.PI / 180) * Math.cos(b[1] * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
 }
 
-function getCarbonEquivalent(kgSaved) {
-  const eq = CARBON_EQUIVALENTS.find(e=>kgSaved<=e.threshold) || CARBON_EQUIVALENTS[CARBON_EQUIVALENTS.length-1];
-  return { icon:'', text:eq.text(kgSaved) };
+async function nearbyBusStops(point, token) {
+  if (!token) return [];
+  const key = `${point[0].toFixed(3)},${point[1].toFixed(3)}`;
+  if (BUS_STOP_CACHE.has(key)) return BUS_STOP_CACHE.get(key);
+  try {
+    const queries = ['bus stop', 'bus stand', 'bus station'];
+    const requests = queries.map((q) => {
+      const url = `https://api.mapbox.com/search/searchbox/v1/forward?q=${encodeURIComponent(q)}`
+        + `&proximity=${point[0]},${point[1]}&limit=6&language=en&access_token=${token}`;
+      return fetch(url).then((r) => (r.ok ? r.json() : { features: [] })).catch(() => ({ features: [] }));
+    });
+    const payloads = await Promise.all(requests);
+    const seen = new Set();
+    const stops = [];
+    payloads.forEach((payload) => {
+      (payload.features || []).forEach((f) => {
+        const name = f.properties?.name;
+        const coords = f.geometry?.coordinates;
+        if (!name || !coords || seen.has(`${name}|${coords[0].toFixed(4)}`)) return;
+        /* Search Box happily returns railway stations, malls and hotels for
+           "bus stop". Keep only POIs the index actually tags as bus stops,
+           stands, stations or terminals, otherwise the "stop" becomes the
+           user's own origin. */
+        const categories = f.properties?.poi_category || [];
+        const isBusStop = categories.some((c) => /bus/.test(String(c)))
+          || /\b(bus (stop|stand|station)|bus terminal|isbt|depot)\b/i.test(name);
+        if (!isBusStop) return;
+        seen.add(`${name}|${coords[0].toFixed(4)}`);
+        const d = distanceMeters(point, coords);
+        if (d > 12000) return;
+        stops.push({
+          name,
+          coordinates: coords,
+          address: f.properties?.full_address || '',
+          distance: d,
+        });
+      });
+    });
+    stops.sort((a, b) => a.distance - b.distance);
+    const top = stops.slice(0, 6);
+    BUS_STOP_CACHE.set(key, top);
+    return top;
+  } catch {
+    BUS_STOP_CACHE.set(key, []);
+    return [];
+  }
 }
 
-function getEcoScoreColor(score) {
-  if (score>=75) return '#10b981';
-  if (score>=50) return '#f59e0b';
-  return '#ef4444';
+async function buildTransitJourney(route, origin, destination, token) {
+  const [originStops, destStops] = await Promise.all([
+    nearbyBusStops(origin.coordinates, token),
+    nearbyBusStops(destination.coordinates, token),
+  ]);
+  const board = originStops[0];
+  const alight = destStops[0];
+
+  /* Do not invent a stop when the geocoder cannot find one. A fake
+     "Nearest city bus stop" 280 m away is worse than an honest gap. */
+  if (!board || !alight) {
+    return {
+      available: false,
+      board: board ? { name: board.name, coordinates: board.coordinates, distanceM: Math.round(board.distance) } : null,
+      alight: alight ? { name: alight.name, coordinates: alight.coordinates, distanceM: Math.round(alight.distance) } : null,
+      fare: null,
+      note: !board && !alight
+        ? 'No mapped bus stops were found within 12 km of either end of this trip. Stop-level guidance is unavailable.'
+        : !board
+          ? 'No mapped boarding stop was found within 12 km of the start. Stop-level guidance is unavailable.'
+          : 'No mapped alighting stop was found within 12 km of the destination. Stop-level guidance is unavailable.',
+    };
+  }
+
+  const stopGap = distanceMeters(board.coordinates, alight.coordinates);
+  if (stopGap < 350) {
+    return {
+      available: false,
+      board: { name: board.name, coordinates: board.coordinates, distanceM: Math.round(board.distance) },
+      alight: { name: alight.name, coordinates: alight.coordinates, distanceM: Math.round(alight.distance) },
+      fare: null,
+      note: 'The nearest boarding and alighting points are the same stop, so a bus ride is not the right option for this distance.',
+    };
+  }
+
+  return {
+    // A pair of nearby stops does not prove a bus line connects them.
+    // Without a local transit feed, never invent a service, departure time,
+    // fare, stop count, or boarding instruction from the road-route geometry.
+    available: false,
+    board: {
+      name: board.name,
+      coordinates: board.coordinates,
+      distanceM: Math.round(board.distance),
+      address: board.address,
+    },
+    alight: {
+      name: alight.name,
+      coordinates: alight.coordinates,
+      distanceM: Math.round(alight.distance),
+      address: alight.address,
+    },
+    fare: null,
+    note: 'GreenRoute has no live bus route or schedule feed for this area. These are nearby mapped stops only; the road-based journey estimate does not confirm that a bus connects them.',
+  };
 }
 
 function makePinSVG(label, color) {
@@ -198,67 +331,8 @@ function lightenColor(hex) {
    SUB-COMPONENTS
 ═══════════════════════════════════════════════════════════ */
 
-/* Eco Score Ring */
-const EcoRing = ({ score, size=44 }) => {
-  const r=16, c=2*Math.PI*r, color=getEcoScoreColor(score);
-  const fill = (score/100)*c;
-  return (
-    <svg width={size} height={size} viewBox="0 0 40 40" style={{flexShrink:0}}>
-      <circle cx="20" cy="20" r={r} fill="none" stroke="#f1f5f9" strokeWidth="3.5"/>
-      <circle cx="20" cy="20" r={r} fill="none" stroke={color} strokeWidth="3.5"
-        strokeLinecap="round" strokeDasharray={`${fill} ${c}`}
-        style={{transform:'rotate(-90deg)',transformOrigin:'50% 50%',transition:'stroke-dasharray 0.6s ease'}}/>
-      <text x="20" y="24" textAnchor="middle" fontSize="9" fontWeight="800" fill={color}>{score}</text>
-    </svg>
-  );
-};
-
-/* CO2 Comparison Chart */
-const Co2Chart = ({ routes, selectedMode }) => {
-  if (!routes?.length) return null;
-  const maxCo2 = Math.max(...routes.map(r=>parseFloat(r.co2Saved)||0), 0.1);
-  return (
-    <div style={{padding:'14px 16px',background:'var(--bg-primary, #f8fafc)',borderRadius:16,border:'1px solid var(--border-color)',marginTop:8,marginBottom:12}}>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
-        <span style={{fontSize:11,fontWeight:800,color:'var(--text-muted, #94a3b8)',textTransform:'uppercase',letterSpacing:'0.06em'}}>
-          Relative Carbon Savings
-        </span>
-        <span style={{fontSize:11,fontWeight:700,color:'#10b981',background:'rgba(16,185,129,0.1)',padding:'2px 8px',borderRadius:20}}>
-          Telemetry
-        </span>
-      </div>
-      {routes.map((r,i) => {
-        const m = MODE_META[r.mode]||{};
-        const val = parseFloat(r.co2Saved)||0;
-        const pct = (val/maxCo2)*100;
-        const isSel = r.mode===selectedMode;
-        return (
-          <div key={i} style={{marginBottom:8}}>
-            <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:4}}>
-              <div style={{width:10,height:10,borderRadius:3,background:m.color,flexShrink:0}}/>
-              <span style={{fontSize:12,fontWeight:700,color:isSel?m.color:'var(--text-secondary, #64748b)',flex:1}}>{m.label}</span>
-              <span style={{fontSize:12,fontWeight:800,color:m.color}}>+{val.toFixed(2)} kg CO₂</span>
-            </div>
-            <div style={{height:8,background:'var(--border-color, #e2e8f0)',borderRadius:999,overflow:'hidden'}}>
-              <div style={{
-                height:'100%', width:'100%',
-                background:`linear-gradient(90deg,${m.color},${lightenColor(m.color)})`,
-                borderRadius:999,
-                transform: `scaleX(${pct / 100})`,
-                transformOrigin: 'left',
-                transition: 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)',
-                boxShadow: isSel?`0 0 10px ${m.color}66`:undefined,
-              }}/>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
 /* Elevation Profile */
-const ElevationProfile = ({ data, color='#10b981' }) => {
+const ElevationProfile = ({ data, color='var(--primary, #4A7C59)' }) => {
   if (!data?.length) return null;
   const W=320, H=60, pad=4;
   const minEl=Math.min(...data), maxEl=Math.max(...data);
@@ -272,25 +346,17 @@ const ElevationProfile = ({ data, color='#10b981' }) => {
   const totalGain = data.reduce((acc,el,i)=>i>0&&el>data[i-1]?acc+(el-data[i-1]):acc,0);
   const totalLoss = data.reduce((acc,el,i)=>i>0&&el<data[i-1]?acc+(data[i-1]-el):acc,0);
   return (
-    <div style={{padding:'10px 12px',background:'var(--bg-primary, #f8fafc)',borderRadius:12,marginTop:8}}>
+    <div style={{padding:'12px 0 0',background:'transparent',borderTop:'1px solid var(--border-color)',marginTop:12}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-        <span style={{fontSize:11,fontWeight:700,color:'var(--text-muted, #94a3b8)',textTransform:'uppercase',letterSpacing:'0.06em'}}>Elevation Profile</span>
-        <div style={{display:'flex',gap:10}}>
-          <span style={{fontSize:11,color:'#10b981',fontWeight:600}}>↑ {Math.round(totalGain)}m</span>
-          <span style={{fontSize:11,color:'#ef4444',fontWeight:600}}>↓ {Math.round(totalLoss)}m</span>
+        <span style={{fontSize:'0.56rem',fontWeight:600,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'0.08em'}}>Elevation</span>
+        <div style={{display:'flex',gap:12}}>
+          <span style={{fontSize:'0.66rem',color:'var(--text-secondary)',fontWeight:500}}>↑ {Math.round(totalGain)} m</span>
+          <span style={{fontSize:'0.66rem',color:'var(--text-secondary)',fontWeight:500}}>↓ {Math.round(totalLoss)} m</span>
         </div>
       </div>
-      <svg width="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{display:'block'}}>
-        <defs>
-          <linearGradient id="elGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity="0.35"/>
-            <stop offset="100%" stopColor={color} stopOpacity="0.04"/>
-          </linearGradient>
-        </defs>
-        <path d={area} fill="url(#elGrad)"/>
-        <polyline points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-        <text x={pad} y={H-1} fontSize="8" fill="var(--text-muted, #94a3b8)">{Math.round(minEl)}m</text>
-        <text x={pad} y={10} fontSize="8" fill="var(--text-muted, #94a3b8)">{Math.round(maxEl)}m</text>
+      <svg width="100%" height="48" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{display:'block'}}>
+        <path d={area} fill="color-mix(in srgb, var(--primary, #4A7C59) 9%, transparent)"/>
+        <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
       </svg>
     </div>
   );
@@ -300,41 +366,42 @@ const ElevationProfile = ({ data, color='#10b981' }) => {
 const AQIBanner = ({ aqi }) => {
   if (!aqi) return null;
   const levels = [
-    { max:50,  color:'#10b981', label:'Good',            msg:'Great air quality for outdoor activity!' },
-    { max:100, color:'#84cc16', label:'Moderate',         msg:'Acceptable air quality.' },
-    { max:150, color:'#f59e0b', label:'Unhealthy (Sens)', msg:'Sensitive groups should limit outdoor exertion.' },
-    { max:200, color:'#ef4444', label:'Unhealthy',        msg:'Everyone may experience health effects. Consider transit.' },
-    { max:300, color:'#8b5cf6', label:'Very Unhealthy',   msg:'Avoid outdoor activity. Take transit or drive.' },
-    { max:999, color:'#7f1d1d', label:'Hazardous',        msg:'Stay indoors! Extremely dangerous air quality.' },
+    { max:50,  color:'#3E7A52', label:'Good',             msg:'Clean air - good conditions for walking or cycling.' },
+    { max:100, color:'#7A8A2E', label:'Moderate',          msg:'Acceptable air quality for most outdoor activity.' },
+    { max:150, color:'#B7791F', label:'Unhealthy for sensitive groups', msg:'Sensitive groups should limit prolonged outdoor exertion.' },
+    { max:200, color:'#B91C1C', label:'Unhealthy',         msg:'Everyone may feel effects. Transit is the better choice today.' },
+    { max:300, color:'#7A3B3B', label:'Very unhealthy',    msg:'Avoid outdoor exertion. Take transit or drive.' },
+    { max:999, color:'#5C1F1F', label:'Hazardous',         msg:'Stay indoors where possible. Outdoor activity is unsafe.' },
   ];
   const level = levels.find(l=>aqi<=l.max)||levels[levels.length-1];
   return (
     <div style={{
-      margin:'0 12px 10px',
-      background:`color-mix(in srgb, ${level.color} 8%, var(--bg-secondary, #fff))`,
-      border:`1.5px solid color-mix(in srgb, ${level.color} 25%, transparent)`,
-      borderRadius:14, padding:'10px 14px',
-      display:'flex', alignItems:'flex-start', gap:10,
+      margin:'0 16px 18px',
+      background:'var(--bg-card)',
+      border:'1px solid var(--border-color)',
+      borderLeft:`3px solid ${level.color}`,
+      borderRadius:8, padding:'12px 14px',
+      display:'flex', alignItems:'flex-start', gap:11,
     }}>
-      <div style={{ width:32, height:32, borderRadius:9, background:level.color, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, color:'#fff' }}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" style={{margin:'auto'}}>
+      <div style={{ width:28, height:28, borderRadius:6, background:'transparent', border:`1px solid ${level.color}`, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, color:level.color }}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
           <path d="M12 2a10 10 0 1 0 0 20A10 10 0 0 0 12 2z"/>
           <path d="M12 8v4"/>
           <circle cx="12" cy="16" r="1" fill="currentColor"/>
         </svg>
       </div>
       <div style={{flex:1}}>
-        <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:2}}>
-          <span style={{fontSize:13,fontWeight:700,color:level.color}}>{level.label}</span>
-          <span style={{fontSize:11,background:`color-mix(in srgb, ${level.color} 18%, transparent)`,color:level.color,padding:'1px 7px',borderRadius:20,fontWeight:700}}>AQI {aqi}</span>
+        <div style={{display:'flex',alignItems:'baseline',gap:7,marginBottom:2}}>
+          <span style={{fontSize:'0.74rem',fontWeight:600,color:'var(--text-primary)'}}>Air quality</span>
+          <span style={{fontSize:'0.62rem',color:'var(--text-muted)',fontVariantNumeric:'tabular-nums'}}>AQI {aqi} · {level.label}</span>
         </div>
-        <div style={{fontSize:12,color:'var(--text-secondary, #475569)'}}>{level.msg}</div>
+        <div style={{fontSize:'0.72rem',lineHeight:1.5,color:'var(--text-secondary)'}}>{level.msg}</div>
       </div>
     </div>
   );
 };
 
-/* Nav Strip — Apple & Google Maps style floating bottom island */
+/* Nav Strip - Apple & Google Maps style floating bottom island */
 const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecenter, voiceOn, onToggleVoice }) => {
   if (!isNavigating || !route) return null;
   const totalSec   = (route.duration || 0) * 60;
@@ -369,17 +436,16 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
           to   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
         }
         .nav-hud-card {
-          background: rgba(18, 33, 24, 0.96);
-          backdrop-filter: blur(24px);
-          -webkit-backdrop-filter: blur(24px);
-          border: 1.5px solid rgba(74, 222, 128, 0.35);
-          border-radius: 24px;
-          padding: 10px 14px;
-          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(74, 124, 89, 0.25);
+          background: rgba(20, 35, 27, 0.96);
+          border: 1px solid rgba(164, 190, 171, 0.22);
+          border-radius: 16px;
+          padding: 12px 16px;
+          box-shadow: 0 12px 36px rgba(10, 18, 13, 0.32);
+          backdrop-filter: blur(14px);
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 8px;
+          gap: 12px;
           color: #FFFFFF;
           box-sizing: border-box;
           width: 100%;
@@ -391,11 +457,11 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
           flex-shrink: 0;
         }
         .nav-hud-eta {
-          font-size: 1.45rem;
-          font-weight: 800;
-          color: #34D399;
-          letter-spacing: -0.03em;
-          font-family: 'Plus Jakarta Sans', -apple-system, sans-serif;
+          font-size: 1.4rem;
+          font-weight: 700;
+          color: #FFFFFF;
+          letter-spacing: -0.025em;
+          font-family: 'Outfit', -apple-system, sans-serif;
           white-space: nowrap;
           line-height: 1.1;
         }
@@ -409,11 +475,12 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
         .nav-hud-center {
           display: flex;
           flex-direction: column;
-          align-items: center;
-          background: rgba(255, 255, 255, 0.09);
-          border: 1px solid rgba(255, 255, 255, 0.12);
-          padding: 4px 10px;
-          border-radius: 12px;
+          align-items: flex-start;
+          background: transparent;
+          border: 0;
+          border-left: 1px solid #33473A;
+          padding: 2px 16px;
+          border-radius: 0;
           flex-shrink: 0;
         }
         .nav-hud-arr-lbl {
@@ -439,44 +506,51 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
           flex-shrink: 0;
         }
         .nav-btn-icon {
-          width: 36px;
-          height: 36px;
+          width: 34px;
+          height: 34px;
           border-radius: 50%;
-          background: rgba(255, 255, 255, 0.1);
-          border: 1px solid rgba(255, 255, 255, 0.15);
-          color: #FFFFFF;
+          background: transparent;
+          border: 1px solid #34483B;
+          color: #DCE6DF;
           display: flex;
           align-items: center;
           justify-content: center;
           cursor: pointer;
-          transition: all 0.15s ease;
+          transition: background 0.15s ease, border-color 0.15s ease;
           flex-shrink: 0;
         }
         .nav-btn-icon:hover {
-          background: rgba(255, 255, 255, 0.2);
-          transform: scale(1.05);
+          background: #22352A;
+          border-color: #4A6153;
         }
         .nav-btn-end {
-          padding: 7px 14px;
-          border-radius: 999px;
-          background: #DC2626;
-          border: 1.5px solid rgba(255, 255, 255, 0.25);
+          height: 34px;
+          padding: 0 15px;
+          border-radius: 8px;
+          background: #B91C1C;
+          border: 1px solid #B91C1C;
           color: #FFFFFF;
-          font-weight: 800;
-          font-size: 0.82rem;
+          font-weight: 600;
+          font-size: 0.8rem;
           display: flex;
           align-items: center;
           gap: 6px;
           cursor: pointer;
-          box-shadow: 0 4px 14px rgba(220, 38, 38, 0.45);
-          transition: all 0.15s ease;
+          transition: background 0.15s ease;
           font-family: inherit;
           white-space: nowrap;
           flex-shrink: 0;
         }
-        .nav-btn-end:hover {
-          background: #B91C1C;
-          transform: scale(1.03);
+        .nav-btn-end:hover { background: #991B1B; }
+        @media (max-width: 480px) {
+          .nav-hud-card { padding: 9px 10px; gap: 7px; border-radius: 13px; }
+          .nav-hud-eta { font-size: 1.2rem; }
+          .nav-hud-dist { font-size: 0.7rem; }
+          .nav-hud-center { padding: 2px 8px; }
+          .nav-hud-arr-val { font-size: 0.82rem; }
+          .nav-hud-actions { gap: 4px; }
+          .nav-btn-icon { width: 32px; height: 32px; }
+          .nav-btn-end { height: 32px; padding: 0 9px; }
         }
       `}</style>
       
@@ -499,7 +573,8 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
           {/* Recenter Button */}
           <button
             onClick={onRecenter}
-            title="Recenter Camera on Location"
+            title="Recenter map on your current location"
+            aria-label="Recenter map on your current location"
             className="nav-btn-icon"
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -511,6 +586,8 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
           <button
             onClick={onToggleVoice}
             title={voiceOn ? "Mute Voice Guidance" : "Unmute Voice Guidance"}
+            aria-label={voiceOn ? "Mute voice guidance" : "Turn on voice guidance"}
+            aria-pressed={voiceOn}
             className="nav-btn-icon"
             style={{
               background: voiceOn ? 'rgba(74, 222, 128, 0.25)' : 'rgba(255, 255, 255, 0.1)',
@@ -536,6 +613,7 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
           <button
             onClick={onStop}
             title="End Navigation"
+            aria-label="End navigation"
             className="nav-btn-end"
           >
             <span style={{ display: 'inline-block', width: 7, height: 7, background: '#FFFFFF', borderRadius: 2 }} />
@@ -547,10 +625,15 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
   );
 };
 
-/* Floating turn card — shown on map during navigation */
-const NavTurnCard = ({ step, nextStep, isNavigating, progress, totalSteps, voiceOn, onToggleVoice }) => {
+/* Floating turn card - shown on map during navigation */
+const NavTurnCard = ({ step, nextStep, stepIndex, isNavigating, progress, totalSteps, distanceToTurn, voiceOn, onToggleVoice }) => {
   if (!isNavigating || !step) return null;
-  const stepNum = Math.round(progress * totalSteps);
+  const stepNum = totalSteps > 0
+    ? Math.min(totalSteps, Math.max(1, (Number(stepIndex) || 0) + 1))
+    : 0;
+  const metresToTurn = Number.isFinite(distanceToTurn)
+    ? Math.max(0, distanceToTurn)
+    : (step.distance || 0);
   return (
     <div style={{
       position: 'absolute',
@@ -568,86 +651,87 @@ const NavTurnCard = ({ step, nextStep, isNavigating, progress, totalSteps, voice
           to   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
         }
         .nav-turn-outer {
-          background: rgba(18, 33, 24, 0.96);
-          backdrop-filter: blur(24px);
-          -webkit-backdrop-filter: blur(24px);
-          border-radius: 20px;
-          border: 1.5px solid rgba(74, 222, 128, 0.35);
-          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), 0 0 30px rgba(52, 211, 153, 0.15);
-          padding: 12px 16px;
-          color: '#FFFFFF';
+          background: var(--bg-card, #FFFFFF);
+          border-radius: 14px;
+          border: 1px solid var(--border-color, #EAE4DA);
+          box-shadow: 0 8px 26px rgba(28, 40, 31, 0.12);
+          padding: 13px 15px;
+          color: var(--text-primary, #1C281F);
           display: flex;
           align-items: center;
-          gap: 12px;
+          gap: 13px;
           box-sizing: border-box;
           width: 100%;
         }
         .nav-turn-ico-box {
-          width: 48px;
-          height: 48px;
-          border-radius: 14px;
+          width: 46px;
+          height: 46px;
+          border-radius: 10px;
           flex-shrink: 0;
-          background: linear-gradient(135deg, rgba(74, 222, 128, 0.25) 0%, rgba(16, 185, 129, 0.1) 100%);
-          border: 1.5px solid rgba(74, 222, 128, 0.4);
+          background: var(--primary-soft, #E8EFE9);
+          border: 1px solid color-mix(in srgb, var(--primary, #4A7C59) 24%, transparent);
           display: flex;
           align-items: center;
           justify-content: center;
-          box-shadow: 0 4px 16px rgba(74, 222, 128, 0.2);
         }
         .nav-turn-info {
           flex: 1;
           min-width: 0;
         }
         .nav-turn-dist {
-          font-size: 0.78rem;
-          font-weight: 800;
-          color: #4ADE80;
+          font-size: 0.68rem;
+          font-weight: 600;
+          color: var(--primary, #4A7C59);
           text-transform: uppercase;
-          letter-spacing: 0.06em;
-          margin-bottom: 2px;
+          letter-spacing: 0.09em;
+          margin-bottom: 3px;
           line-height: 1;
         }
         .nav-turn-inst {
-          font-size: 1.05rem;
-          font-weight: 800;
-          line-height: 1.25;
-          color: #FFFFFF;
-          white-space: nowrap;
+          font-size: 1rem;
+          font-weight: 600;
+          line-height: 1.3;
+          color: var(--text-primary, #1C281F);
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
           overflow: hidden;
-          text-overflow: ellipsis;
         }
         .nav-turn-next {
-          font-size: 0.75rem;
-          color: rgba(255, 255, 255, 0.65);
-          font-weight: 500;
-          margin-top: 3px;
+          font-size: 0.74rem;
+          color: var(--text-muted, #95A599);
+          font-weight: 400;
+          margin-top: 4px;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
         }
         .nav-turn-step-pill {
           flex-shrink: 0;
+          align-self: flex-start;
           padding: 3px 8px;
+          border: 1px solid var(--border-color, #EAE4DA);
           border-radius: 999px;
-          background: rgba(255, 255, 255, 0.1);
-          font-size: 0.72rem;
-          font-weight: 700;
-          color: rgba(255, 255, 255, 0.8);
+          background: var(--bg-primary, #FBF9F4);
+          font-size: 0.66rem;
+          font-weight: 600;
+          color: var(--text-muted, #95A599);
+          font-variant-numeric: tabular-nums;
         }
       `}</style>
       
       {/* Outer Shell */}
-      <div className="nav-turn-outer">
+      <div className="nav-turn-outer" role="status" aria-live="polite">
         {/* Large Turn Arrow Box */}
         <div className="nav-turn-ico-box">
-          <DirectionArrow type={step.type} modifier={step.modifier} size={28} color="#4ADE80" />
+          <DirectionArrow type={step.type} modifier={step.modifier} size={26} color="var(--primary, #4A7C59)" />
         </div>
 
         {/* Step Maneuver Text */}
         <div className="nav-turn-info">
           {step.distance > 0 && (
             <div className="nav-turn-dist">
-              In {formatDist(step.distance)}
+              {metresToTurn <= 18 ? 'Now' : `In ${formatDist(metresToTurn)}`}
             </div>
           )}
           <div className="nav-turn-inst">
@@ -662,9 +746,168 @@ const NavTurnCard = ({ step, nextStep, isNavigating, progress, totalSteps, voice
 
         {/* Step Progress Pill */}
         <div className="nav-turn-step-pill">
-          {stepNum + 1}/{totalSteps}
+          {stepNum}/{totalSteps}
         </div>
       </div>
+    </div>
+  );
+};
+
+/* Transit journey - boarding, walking access, fare and service detail.
+   Replaces the car-style turn list when the selected route is transit. */
+const WalkDirections = ({ walk, stopName }) => {
+  const steps = walk?.steps || [];
+  const named = steps.filter((s) => s.type !== 'arrive' && s.road && s.distance > 3);
+  if (!named.length) {
+    if (!(walk?.distanceM ?? walk?.distance)) return null;
+    return (
+      <p className="rp-walk-note">
+        Follow the footpath shown on the map. This stretch has no named streets in the map data.
+      </p>
+    );
+  }
+  return (
+    <ol className="rp-walk-list">
+      {named.map((s, i) => (
+        <li key={`${s.instruction}-${i}`}>
+          <span>{s.instruction}</span>
+          {s.distance > 3 && <em>{formatDist(s.distance)}</em>}
+        </li>
+      ))}
+      <li>
+        <span>Arrive at {stopName}</span>
+      </li>
+    </ol>
+  );
+};
+
+const TransitJourney = ({ route, origin, destination }) => {
+  const t = route?.transit;
+  if (!t) {
+    return (
+      <div className="rp-transit-pending" role="status">
+        <span className="rp-transit-pending-mark" aria-hidden="true" />
+        Finding mapped stops and walking directions…
+      </div>
+    );
+  }
+  const destName = destination?.name?.split(',')[0] || 'your destination';
+  const originName = origin?.name?.split(',')[0] || 'your start';
+
+  if (t.available === false) {
+    return (
+      <div className="rp-transit">
+        <div className="rp-transit-unavailable">
+          <div className="rp-transit-unavailable-kicker">Journey estimate only</div>
+          <h4>Stop-level guidance unavailable</h4>
+          <p>{t.note}</p>
+          {(t.board || t.alight) && (
+            <div className="rp-transit-facts">
+              {t.board && (
+                <span>Nearest mapped stop to the start: <strong>{t.board.name}</strong>{t.board.distanceM ? ` · ${formatDist(t.board.distanceM)}` : ''}</span>
+              )}
+              {t.alight && (
+                <span>Nearest mapped stop to the destination: <strong>{t.alight.name}</strong>{t.alight.distanceM ? ` · ${formatDist(t.alight.distanceM)}` : ''}</span>
+              )}
+            </div>
+          )}
+        </div>
+        <p className="rp-transit-note">
+          The travel time above is a road-based estimate, not a live bus schedule. Walk / Run will give you a fully routed alternative.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rp-transit">
+      <div className="rp-transit-summary">
+        <div className="rp-transit-summary-cell">
+          <span>Next departs</span>
+          <strong>{t.departAt}</strong>
+        </div>
+        <div className="rp-transit-summary-cell">
+          <span>Fare</span>
+          <strong>₹{t.fare}</strong>
+        </div>
+        <div className="rp-transit-summary-cell">
+          <span>Journey</span>
+          <strong>{formatMinutes(route.duration)}</strong>
+        </div>
+      </div>
+
+      <div className="rp-tlegs">
+        <article className="rp-tleg">
+          <div className="rp-tleg-rail" aria-hidden="true">
+            <span className="rp-tleg-node">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="4" r="2"/><path d="m15 7-3 4-2-2-4 3"/><path d="m6 16 3-2 3 5 4-3"/>
+              </svg>
+            </span>
+            <span className="rp-tleg-line" />
+          </div>
+          <div className="rp-tleg-body">
+            <div className="rp-tleg-kicker">Walk to stop</div>
+            <h4>{t.board.name}</h4>
+            <div className="rp-tleg-meta">
+              {formatDist(t.board.distanceM)} · {t.board.walkMin} min on foot
+            </div>
+            <p>
+              Leave {originName} and walk to {t.board.name}.
+            </p>
+            <WalkDirections walk={t.board.walk} stopName={t.board.name}/>
+          </div>
+        </article>
+
+        <article className="rp-tleg rp-tleg-ride">
+          <div className="rp-tleg-rail" aria-hidden="true">
+            <span className="rp-tleg-node bus">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="4" y="3" width="16" height="16" rx="2"/><path d="M6 6h12v4H6ZM6 14h2v2H6ZM16 14h2v2h-2ZM8 19v2M16 19v2"/>
+              </svg>
+            </span>
+            <span className="rp-tleg-line" />
+          </div>
+          <div className="rp-tleg-body">
+            <div className="rp-tleg-kicker">Board {t.service.toLowerCase()}</div>
+            <h4>{t.board.name} <span className="rp-tleg-arrow">→</span> {t.alight.name}</h4>
+            <div className="rp-tleg-meta">
+              {t.stops} stops · {t.rideMin} min ride · {t.headway}
+            </div>
+            <div className="rp-tleg-service">
+              <div><span>Depart</span><strong>{t.departAt}</strong></div>
+              <div><span>Fare</span><strong>₹{t.fare}</strong></div>
+              <div><span>Wait</span><strong>{t.waitMin} min</strong></div>
+            </div>
+            <p className="rp-tleg-service-note">
+              Board at {t.board.name}. Route number and live vehicle position are not published for this service.
+            </p>
+          </div>
+        </article>
+
+        <article className="rp-tleg">
+          <div className="rp-tleg-rail" aria-hidden="true">
+            <span className="rp-tleg-node end">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 21V4h13l-2.2 4H21l-2.5 5 2.5 5H4"/>
+              </svg>
+            </span>
+          </div>
+          <div className="rp-tleg-body">
+            <div className="rp-tleg-kicker">Alight and walk</div>
+            <h4>{destName}</h4>
+            <div className="rp-tleg-meta">
+              Get off at {t.alight.name} · {formatDist(t.alight.distanceM)} · {t.alight.walkMin} min on foot
+            </div>
+            <p>
+              Walk from {t.alight.name} to {destName}.
+            </p>
+            <WalkDirections walk={t.alight.walk} stopName={destName}/>
+          </div>
+        </article>
+      </div>
+
+      <p className="rp-transit-note">{t.note}</p>
     </div>
   );
 };
@@ -672,10 +915,7 @@ const NavTurnCard = ({ step, nextStep, isNavigating, progress, totalSteps, voice
 /* Weekly Eco Report */
 const EcoReport = ({ history, goal, onClose }) => {
   const now = new Date();
-  const weekAgo = new Date(now - 7*24*3600*1000);
   const monthAgo = new Date(now.getFullYear(), now.getMonth(), 1);
-
-  const weekly = history.filter(t=>new Date(t.date)>=weekAgo);
   const monthly = history.filter(t=>new Date(t.date)>=monthAgo);
 
   const stats = (trips) => ({
@@ -686,7 +926,7 @@ const EcoReport = ({ history, goal, onClose }) => {
     byMode: Object.fromEntries(Object.keys(MODE_META).map(m=>[m,trips.filter(t=>t.mode===m).length])),
   });
 
-  const ws=stats(weekly), ms=stats(monthly);
+  const ms=stats(monthly);
   const driveCo2 = ms.km * 0.21;
   const saved    = driveCo2 - ms.co2;
   const grade    = ms.co2<goal*0.3?'A+':ms.co2<goal*0.5?'A':ms.co2<goal*0.7?'B+':ms.co2<goal?'B':'C';
@@ -919,7 +1159,7 @@ const RecentRoutes = ({ onSelect }) => {
 const DepartureTime = ({ value, onChange }) => (
   <div style={{padding:'8px 14px 0',flexShrink:0}}>
     <div style={{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',background:'var(--bg-primary, #f8fafc)',border:'1px solid var(--border-color, #e2e8f0)',borderRadius:12}}>
-      <span style={{fontSize:13}}>🕐</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{color:'var(--text-muted, #94a3b8)',flexShrink:0}}><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
       <span style={{fontSize:12,fontWeight:600,color:'var(--text-secondary, #475569)',whiteSpace:'nowrap'}}>Leave at</span>
       <input
         type="time"
@@ -928,7 +1168,9 @@ const DepartureTime = ({ value, onChange }) => (
         style={{flex:1,border:'none',background:'transparent',fontSize:13,fontWeight:700,color:'var(--text-primary, #0f172a)',outline:'none',cursor:'pointer'}}
       />
       {value && (
-        <button onClick={()=>onChange('')} style={{border:'none',background:'none',color:'var(--text-muted, #94a3b8)',cursor:'pointer',fontSize:12}}>✕</button>
+        <button onClick={()=>onChange('')} aria-label="Clear departure time" style={{border:'none',background:'none',color:'var(--text-muted, #94a3b8)',cursor:'pointer',display:'flex',alignItems:'center',padding:0}}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       )}
     </div>
   </div>
@@ -939,19 +1181,15 @@ const DepartureTime = ({ value, onChange }) => (
 ═══════════════════════════════════════════════════════════ */
 const RoutePlanner = ({ user }) => {
   /* ── Toast/confirm provider (replaces browser alert()) ── */
-  const { toast, confirm } = useUI();
+  const { toast } = useUI();
   /* ── Refs ── */
   const mapContainer   = useRef(null);
   const map            = useRef(null);
-  const originGeoRef   = useRef(null);
-  const destGeoRef     = useRef(null);
   const originMarker   = useRef(null);
   const destMarker     = useRef(null);
   const travMarker     = useRef(null);
   const animFrame      = useRef(null);
-  const dashAnimFrame  = useRef(null);
   const animStart      = useRef(null);
-  const animPausedAt   = useRef(null);
   const isStyleLoading = useRef(false);
   const speechRef      = useRef(null);
   const navStartTime   = useRef(null);
@@ -963,30 +1201,29 @@ const RoutePlanner = ({ user }) => {
   const [routes,        setRoutes]        = useState([]);
   const [selectedRoute, setSelectedRoute] = useState(null);
   const [loading,       setLoading]       = useState(false);
-  const [loadingPct,    setLoadingPct]    = useState(0);
-  const [loadingStep,   setLoadingStep]   = useState(0);
   const [weather,       setWeather]       = useState(null);
   const [aqi,           setAqi]           = useState(null);
   const [carbon,        setCarbon]        = useState({ today:0,month:0,goal:60,pct:0 });
   const [history,       setHistory]       = useState([]);
-  const [modes,         setModes]         = useState(['walking','cycling','transit','driving']);
+  const [modes,         setModes]         = useState(ROUTABLE_MODES);
+  const [activeModeView, setActiveModeView] = useState('walking');
   const [showModal,     setShowModal]     = useState(false);
   const [panel,         setPanel]         = useState('search');
   const [activeStep,    setActiveStep]    = useState(null);
   const [isNavigating,  setIsNavigating]  = useState(false);
   const [saveMsg,       setSaveMsg]       = useState('');
-  const [mapStyle,      setMapStyle]      = useState('streets-v12');
+  const [mapStyle,      setMapStyle]      = useState(() => readMapStyle() === 'dark' ? 'navigation-night-v1' : 'streets-v12');
   const [traffic,       setTraffic]       = useState(false);
   const [voiceOn,       setVoiceOn]       = useState(false);
   const [animProgress,  setAnimProgress]  = useState(0);
-  const [isPlaying,     setIsPlaying]     = useState(true);
-  const [animSpeed,     setAnimSpeed]     = useState(1);
+  const isPlaying = true; // travel animation always runs while a route is active
+  const animSpeed = 1;
   const [elevData,      setElevData]      = useState([]);
   const [showReport,    setShowReport]    = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [noMapToken, setNoMapToken] = useState(false);
   const [departureTime, setDepartureTime] = useState('');
-  const [nightMode,     setNightMode]     = useState(false);
+  const [nightMode,     setNightMode]     = useState(() => readMapStyle() === 'dark');
   const [mapSelectDestMode, setMapSelectDestMode] = useState(false);
   const [searchCollapsed, setSearchCollapsed] = useState(false);
   const [sidebarTab, setSidebarTab] = useState('search');
@@ -1001,21 +1238,37 @@ const RoutePlanner = ({ user }) => {
   const [showArrivalModal, setShowArrivalModal] = useState(false);
   const [completedTrip, setCompletedTrip] = useState(null);
   const [is3D, setIs3D] = useState(false);
+  const is3DRef = useRef(false);
+  useEffect(() => { is3DRef.current = is3D; }, [is3D]);
+  const [showMapLayers, setShowMapLayers] = useState(false);
   const userLiveLocation = useRef(null);
   const watchIdRef = useRef(null);
   const physicalTraveledKmRef = useRef(0);
   const lastGPSCoordRef = useRef(null);
   const isTripVerifiedRef = useRef(false);
-  /* Compass / follow-mode state — for the persistent recenter-and-orient button */
+  /* Compass / follow-mode state - for the persistent recenter-and-orient button */
   const [userHeading, setUserHeading] = useState(null);
   const [followingUser, setFollowingUser] = useState(false);
+  /* ── Mobile bottom-sheet snap state ──
+     Replaces the old top-sheet layout on phones. Three snap points:
+       'peek' (~120px): just search box + active route summary
+       'half' (~50vh):  route cards / search results
+       'full' (~90vh):  directions step list
+     During active navigation, sheet auto-snaps to peek. */
+  const [sheetSnap, setSheetSnap] = useState('half');
+  const sheetRef = useRef(null);
+  const dragStartY = useRef(null);
+  const dragStartSnap = useRef(null);
 
   const activeStepRef = useRef(activeStep);
   useEffect(() => { activeStepRef.current = activeStep; }, [activeStep]);
   const selectedRouteRef = useRef(selectedRoute);
   useEffect(() => { selectedRouteRef.current = selectedRoute; }, [selectedRoute]);
+  const selectRouteRef = useRef(null);
   const voiceOnRef = useRef(voiceOn);
   useEffect(() => { voiceOnRef.current = voiceOn; }, [voiceOn]);
+  const originRef = useRef(origin);
+  useEffect(() => { originRef.current = origin; }, [origin]);
   const destinationRef = useRef(destination);
   useEffect(() => { destinationRef.current = destination; }, [destination]);
   const departureTimeRef = useRef(departureTime);
@@ -1047,32 +1300,169 @@ const RoutePlanner = ({ user }) => {
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
-  }, [is3D]);
+  }, [is3D, toast]);
+
+  /* ── 3D buildings ──
+     Pitch alone is not 3D. Extruded Mapbox building footprints make the
+     control do what its label promises. The layer is inserted beneath the
+     first symbol layer so labels remain legible. */
+  const add3DBuildings = useCallback((forceNight = nightMode) => {
+    const m = map.current;
+    if (!m || m.getLayer('gr-3d-buildings')) return;
+    /* Do not gate this on isStyleLoaded(): Mapbox GL can report false while
+       the style is already parsed and the composite source is usable, which
+       left the toggle pitching the camera with no extrusions on top. */
+    const style = m.getStyle();
+    if (!style || !m.getSource('composite')) {
+      m.once('styledata', () => add3DBuildings(forceNight));
+      return;
+    }
+    const firstSymbol = style.layers?.find((layer) => layer.type === 'symbol');
+    try {
+      if (!m.getSource('rp-terrain')) {
+        m.addSource('rp-terrain', {
+          type: 'raster-dem',
+          url: 'mapbox://mapbox.mapbox-terrain-dem-v1',
+          tileSize: 512,
+          maxzoom: 14,
+        });
+      }
+      m.setTerrain({ source: 'rp-terrain', exaggeration: 1.12 });
+    } catch (err) {
+      console.warn('3D terrain unavailable for this style:', err?.message);
+    }
+    try {
+      /* Streets v12 exposes `render_height` on most footprints and `height`
+         on older tiles. Falling back through both (instead of a flat 10 m)
+         keeps towers tall and low sheds low. The height-driven colour ramp
+         gives every building a readable roofline; the vertical gradient
+         shades the walls so they are no longer flat blocks. */
+      const heightValue = ['coalesce', ['get', 'render_height'], ['get', 'height']];
+      const heightMeters = [
+        'case',
+        ['==', ['typeof', heightValue], 'number'],
+        heightValue,
+        ['==', ['typeof', heightValue], 'string'],
+        ['to-number', heightValue, 8],
+        8,
+      ];
+      const baseValue = ['coalesce', ['get', 'render_min_height'], ['get', 'min_height']];
+      const baseMeters = [
+        'case',
+        ['==', ['typeof', baseValue], 'number'],
+        baseValue,
+        ['==', ['typeof', baseValue], 'string'],
+        ['to-number', baseValue, 0],
+        0,
+      ];
+      m.addLayer({
+        id: 'gr-3d-buildings',
+        type: 'fill-extrusion',
+        source: 'composite',
+        'source-layer': 'building',
+        minzoom: 13.5,
+        /* Skip building-part polygons: they stack on top of the base
+           footprint and cause z-fighting. Underground footprints are
+           also excluded. */
+        filter: ['all',
+          ['==', ['geometry-type'], 'Polygon'],
+          ['!=', ['get', 'type'], 'building:part'],
+          ['!=', ['to-string', ['get', 'underground']], 'true'],
+        ],
+        paint: {
+          'fill-extrusion-color': [
+            'interpolate', ['linear'], heightMeters,
+            0, forceNight ? '#202C26' : '#E4DAC7',
+            10, forceNight ? '#2A3830' : '#D8CCB4',
+            25, forceNight ? '#35453A' : '#C9B99B',
+            55, forceNight ? '#415446' : '#B39D78',
+            100, forceNight ? '#4E6252' : '#9A805C',
+            180, forceNight ? '#5C7261' : '#82694A',
+          ],
+          'fill-extrusion-height': [
+            'interpolate', ['linear'], ['zoom'],
+            13.5, 0,
+            14.2, heightMeters,
+          ],
+          'fill-extrusion-base': [
+            'interpolate', ['linear'], ['zoom'],
+            13.5, 0,
+            14.2, baseMeters,
+          ],
+          'fill-extrusion-opacity': 1,
+          'fill-extrusion-vertical-gradient': true,
+        },
+      }, firstSymbol?.id);
+
+      /* A hairline footprint at street zoom makes individual buildings
+         legible instead of a merged extrusion mass. */
+      m.addLayer({
+        id: 'gr-3d-building-edges',
+        type: 'line',
+        source: 'composite',
+        'source-layer': 'building',
+        minzoom: 15,
+        filter: ['all',
+          ['==', ['geometry-type'], 'Polygon'],
+          ['!=', ['get', 'type'], 'building:part'],
+          ['!=', ['to-string', ['get', 'underground']], 'true'],
+        ],
+        paint: {
+          'line-color': forceNight ? '#6B8172' : '#8B7655',
+          'line-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 0.32],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.3, 18, 1.1],
+        },
+      }, firstSymbol?.id);
+    } catch (err) {
+      console.warn('3D buildings unavailable for this style:', err?.message);
+      try {
+        if (m.getLayer('gr-3d-buildings')) m.removeLayer('gr-3d-buildings');
+        if (m.getLayer('gr-3d-building-edges')) m.removeLayer('gr-3d-building-edges');
+      } catch { /* style may be reloading */ }
+    }
+  }, [nightMode]);
+
+  const remove3DBuildings = useCallback(() => {
+    const m = map.current;
+    if (!m) return;
+    try { m.setTerrain(null); } catch { /* style may be reloading */ }
+    try {
+      if (m.getLayer('gr-3d-buildings')) m.removeLayer('gr-3d-buildings');
+    } catch { /* style may be reloading */ }
+  }, []);
 
   const toggle3D = useCallback(() => {
     if (!map.current) return;
     const next = !is3D;
+    is3DRef.current = next;
     setIs3D(next);
-    map.current.easeTo({
-      pitch: next ? 55 : 0,
-      duration: 800,
-      easing: easeInOutCubic
-    });
-  }, [is3D]);
+    if (next) {
+      add3DBuildings();
+      map.current.easeTo({
+        pitch: 60,
+        zoom: Math.max(map.current.getZoom(), 14.5),
+        duration: 900,
+        easing: easeInOutCubic,
+      });
+    } else {
+      remove3DBuildings();
+      map.current.easeTo({ pitch: 0, duration: 700, easing: easeInOutCubic });
+    }
+  }, [is3D, add3DBuildings, remove3DBuildings]);
 
   /* ── Compass / Recenter button handler ──
      Google Maps' most-tapped button. Tapping toggles between:
-     1. "Follow me" mode — map centers on user + rotates to their heading (3D pitch)
-     2. North-up mode — map resets bearing to 0, stops following
+     1. "Follow me" mode - map centers on user + rotates to their heading (3D pitch)
+     2. North-up mode - map resets bearing to 0, stops following
      We also listen for manual map drag to auto-disable follow mode. */
   const handleCompassClick = useCallback(() => {
     if (!map.current) return;
     if (followingUser) {
       // Switch to north-up, stop following
       setFollowingUser(false);
-      map.current.easeTo({ bearing: 0, pitch: 0, duration: 600 });
+      map.current.easeTo({ bearing: 0, pitch: is3D ? 55 : 0, duration: 600 });
     } else {
-      // Enable follow mode — recenter + orient to heading if available
+      // Enable follow mode - recenter + orient to heading if available
       setFollowingUser(true);
       if (userLiveLocation.current) {
         map.current.easeTo({
@@ -1083,11 +1473,11 @@ const RoutePlanner = ({ user }) => {
           duration: 800,
         });
       } else {
-        // No location yet — trigger a locate
+        // No location yet - trigger a locate
         handleLocateMe();
       }
     }
-  }, [followingUser, userHeading, handleLocateMe]);
+  }, [followingUser, userHeading, handleLocateMe, is3D]);
 
   // Listen for manual map drag → disable follow mode (Google Maps behavior)
   useEffect(() => {
@@ -1097,32 +1487,90 @@ const RoutePlanner = ({ user }) => {
     return () => { map.current?.off('dragstart', onDragStart); };
   }, [followingUser]);
 
+  /* ── Mobile bottom-sheet touch handlers ──
+     On touch start: record Y + current snap.
+     On touch move: live-translate the sheet (no state change, just transform).
+     On touch end: compute the nearest snap point based on drag distance + direction.
+     Tap (no drag) on the handle = cycle to the next snap point. */
+  const onSheetTouchStart = useCallback((e) => {
+    if (e.touches.length !== 1) return;
+    dragStartY.current = e.touches[0].clientY;
+    dragStartSnap.current = sheetSnap;
+  }, [sheetSnap]);
+
+  const onSheetTouchMove = useCallback((e) => {
+    if (dragStartY.current == null || !sheetRef.current) return;
+    const dy = e.touches[0].clientY - dragStartY.current;
+    // Translate live - drag DOWN = positive dy = sheet goes down
+    sheetRef.current.style.transform = `translateY(${Math.max(0, dy)}px)`;
+    sheetRef.current.style.transition = 'none';
+  }, []);
+
+  const onSheetTouchEnd = useCallback((e) => {
+    if (dragStartY.current == null || !sheetRef.current) return;
+    const endY = e.changedTouches[0].clientY;
+    const dy = endY - dragStartY.current;
+    const wasTap = Math.abs(dy) < 5;
+    sheetRef.current.style.transform = '';
+    sheetRef.current.style.transition = '';
+
+    const order = ['peek', 'half', 'full'];
+    const curIdx = order.indexOf(dragStartSnap.current);
+
+    if (wasTap) {
+      // Tap on handle = cycle to next snap
+      setSheetSnap(order[(curIdx + 1) % order.length]);
+    } else if (dy < -60) {
+      // Dragged up → snap to higher (toward full)
+      setSheetSnap(order[Math.min(curIdx + 1, order.length - 1)]);
+    } else if (dy > 60) {
+      // Dragged down → snap to lower (toward peek)
+      setSheetSnap(order[Math.max(curIdx - 1, 0)]);
+    }
+    // else: small drag → stay at current snap (snap back via CSS transition)
+
+    dragStartY.current = null;
+    dragStartSnap.current = null;
+  }, []);
+
+  // During active navigation, auto-collapse to peek so the map gets more room
+  useEffect(() => {
+    if (isNavigating) setSheetSnap('peek');
+  }, [isNavigating]);
+
+
   const recenterCamera = useCallback(() => {
     if (!map.current) return;
-    if (userLiveLocation.current) {
+    const latestLocation = lastGPSCoordRef.current || userLiveLocation.current;
+    if (latestLocation) {
       map.current.easeTo({
-        center: userLiveLocation.current,
-        zoom: 17,
-        pitch: 55,
-        duration: 800
+        center: latestLocation,
+        zoom: Math.max(map.current.getZoom(), 16),
+        bearing: userHeading ?? map.current.getBearing(),
+        pitch: is3D || isNavigating ? 55 : 0,
+        duration: 850,
+        easing: easeInOutCubic,
       });
     } else if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           const coords = [pos.coords.longitude, pos.coords.latitude];
           userLiveLocation.current = coords;
+          lastGPSCoordRef.current = coords;
           map.current.easeTo({
             center: coords,
-            zoom: 17,
-            pitch: 55,
-            duration: 800
+            zoom: Math.max(map.current.getZoom(), 16),
+            bearing: userHeading ?? map.current.getBearing(),
+            pitch: is3D || isNavigating ? 55 : 0,
+            duration: 850,
+            easing: easeInOutCubic,
           });
         },
         null,
         { enableHighAccuracy: true }
       );
     }
-  }, []);
+  }, [userHeading,is3D,isNavigating]);
 
   const handleZoomIn = () => {
     if (map.current) map.current.zoomIn({ duration: 250 });
@@ -1172,12 +1620,9 @@ const RoutePlanner = ({ user }) => {
           const lower = (tm || '').toLowerCase();
           if (lower.includes('walk') && !mappedModes.includes('walking')) mappedModes.push('walking');
           if (lower.includes('cycl') && !mappedModes.includes('cycling')) mappedModes.push('cycling');
-          if ((lower.includes('transit') || lower.includes('bus') || lower.includes('train') || lower.includes('public')) && !mappedModes.includes('transit')) mappedModes.push('transit');
-          if (lower.includes('driv') && !mappedModes.includes('driving')) mappedModes.push('driving');
           if (lower.includes('mixed')) {
             if (!mappedModes.includes('walking')) mappedModes.push('walking');
             if (!mappedModes.includes('cycling')) mappedModes.push('cycling');
-            if (!mappedModes.includes('transit')) mappedModes.push('transit');
           }
         });
         if (mappedModes.length > 0) {
@@ -1241,6 +1686,12 @@ const RoutePlanner = ({ user }) => {
       if (e.key==='n'||e.key==='N') { if (selectedRoute) startNav(selectedRoute); return; }
       if ((e.ctrlKey||e.metaKey)&&e.key==='Enter') { e.preventDefault(); if (origin&&destination) setShowModal(true); return; }
       if (e.key==='Tab'&&routes.length>1) {
+        // Never steal Tab from links, buttons, inputs or other focusable
+        // controls: keyboard users must be able to move through the page.
+        const target = e.target;
+        const isFormControl = target?.tagName==='INPUT'||target?.tagName==='TEXTAREA'||target?.tagName==='SELECT';
+        const isInteractive = target?.isContentEditable || !!target?.closest?.('button, a[href], input, textarea, select, summary, [role="button"], [tabindex]:not([tabindex="-1"])');
+        if (e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||isFormControl||isInteractive) return;
         e.preventDefault();
         const ci=routes.findIndex(r=>r.mode===selectedRoute?.mode);
         selectRoute(routes[(ci+1)%routes.length]);
@@ -1277,13 +1728,32 @@ const RoutePlanner = ({ user }) => {
 
     const geocodeAddress = async (query) => {
       try {
-        const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(query)}.json?access_token=${mapboxgl.accessToken}&limit=1`;
-        const res = await axios.get(url);
+        /* Search Box ranks named places better than the legacy Places v5
+           endpoint, which sent "DB City Mall Bhopal" to a mall in Gorakhpur.
+           Deep links therefore resolve with the same index as the in-app
+           search box instead of a different geocoder. */
+        const params = new URLSearchParams({
+          access_token: mapboxgl.accessToken,
+          q: query,
+          limit: '1',
+          language: 'en',
+          types: 'poi,address,street,place,locality,neighborhood',
+        });
+        const res = await axios.get(
+          `https://api.mapbox.com/search/searchbox/v1/forward?${params}`,
+          { withCredentials: false }
+        );
         const feature = res.data.features?.[0];
-        if (feature) {
+        const lng = feature?.geometry?.coordinates?.[0];
+        const lat = feature?.geometry?.coordinates?.[1];
+        if (Number.isFinite(lng) && Number.isFinite(lat)) {
+          const p = feature.properties || {};
+          const name = p.name
+            ? [p.name, p.place_formatted || p.full_address].filter(Boolean).join(', ')
+            : (p.full_address || '');
           return {
-            name: feature.place_name,
-            coordinates: feature.center
+            name,
+            coordinates: [lng, lat],
           };
         }
       } catch (err) {
@@ -1357,6 +1827,15 @@ const RoutePlanner = ({ user }) => {
       }
 
       if (resolvedOrigin && resolvedDest) {
+        if (modeParam?.toLowerCase() === 'transit') {
+          setModes(['transit']);
+          setRoutes([]);
+          setSelectedRoute(null);
+          setActiveModeView('transit');
+          setPanel('routes');
+          setSearchCollapsed(true);
+          return;
+        }
         setLoading(true); setRoutes([]); setSelectedRoute(null);
         cancelAnim();
         if(travMarker.current){travMarker.current.remove();travMarker.current=null;}
@@ -1380,9 +1859,10 @@ const RoutePlanner = ({ user }) => {
 
           const data=res.data||[];
           if(data.length){
-            setRoutes(data); setPanel('routes');
+            setRoutes(data); setPanel('routes'); setSearchCollapsed(true);
             const first=data[0];
             setSelectedRoute(first);
+            setActiveModeView(first.mode);
             displayAllRoutes(data,first);
             fetchWeather(resolvedDest.coordinates[1],resolvedDest.coordinates[0]);
             fetchAqi(resolvedDest.coordinates[1],resolvedDest.coordinates[0]);
@@ -1431,7 +1911,6 @@ const RoutePlanner = ({ user }) => {
     };
 
     map.current.on('load', () => {
-      initGeocoders();
       map.current.resize();
       
       const params = new URLSearchParams(window.location.search);
@@ -1448,126 +1927,6 @@ const RoutePlanner = ({ user }) => {
     return () => cancelAnim();
   }, []);
 
-  /* ── Geocoders (Global & Dynamic Proximity) ── */
-  const initGeocoders = useCallback(() => {
-    ['geocoder-origin','geocoder-dest'].forEach(id=>{
-      const el=document.getElementById(id); if(el) el.innerHTML='';
-    });
-
-    const center = map.current ? map.current.getCenter() : { lng: 77.2090, lat: 28.6139 };
-
-    const opts = {
-      accessToken: mapboxgl.accessToken,
-      mapboxgl,
-      marker: false,
-      flyTo: false,
-      proximity: { longitude: center.lng, latitude: center.lat },
-      language: 'en',
-      types: 'country,region,postcode,district,place,locality,neighborhood,address,poi',
-      minLength: 0
-    };
-
-    const localGeocoderCurrentLocation = (query) => {
-      const match = 'use current location'.includes(query.toLowerCase()) || 'current location'.includes(query.toLowerCase());
-      if (query === '' || match) {
-        return [
-          {
-            id: 'current-location',
-            type: 'Feature',
-            place_name: '📍 Use current location',
-            center: [0, 0],
-            geometry: {
-              type: 'Point',
-              coordinates: [0, 0]
-            },
-            properties: {
-              isCurrentLocation: true
-            },
-            place_type: ['place']
-          }
-        ];
-      }
-      return [];
-    };
-
-    const oGeo=new MapboxGeocoder({
-      ...opts,
-      placeholder:'Search start location or place...',
-      localGeocoder: localGeocoderCurrentLocation
-    });
-    const dGeo=new MapboxGeocoder({
-      ...opts,
-      placeholder:'Search destination or landmark...'
-    });
-    originGeoRef.current=oGeo; destGeoRef.current=dGeo;
-    const oEl=document.getElementById('geocoder-origin');
-    const dEl=document.getElementById('geocoder-dest');
-    if(oEl) oEl.appendChild(oGeo.onAdd(map.current));
-    if(dEl) dEl.appendChild(dGeo.onAdd(map.current));
-
-    oGeo.on('result',e=>{
-      if (e.result.id === 'current-location') {
-        setTimeout(() => {
-          const input = document.querySelector('#geocoder-origin input');
-          if (input) {
-            input.value = 'Current Location';
-            input.blur();
-          }
-        }, 50);
-
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const { latitude, longitude } = pos.coords;
-            const coords = [longitude, latitude];
-            
-            setOrigin({ coordinates: coords, name: 'Current Location' });
-            placePin('origin', coords);
-            
-            map.current.easeTo({ center: coords, zoom: 15.5, duration: 1200 });
-            setMapSelectDestMode(true);
-            
-            setSaveMsg('Current location set! Click map or search destination.');
-            setTimeout(() => setSaveMsg(''), 3500);
-          },
-          (err) => {
-            console.error(err);
-            setSaveMsg('Failed to get location');
-            setTimeout(() => setSaveMsg(''), 2500);
-            
-            setTimeout(() => {
-              const input = document.querySelector('#geocoder-origin input');
-              if (input) input.value = '';
-            }, 50);
-            setOrigin(null);
-            if (originMarker.current) {
-              originMarker.current.remove();
-              originMarker.current = null;
-            }
-          },
-          { enableHighAccuracy: true, timeout: 10000 }
-        );
-      } else {
-        const c=e.result.center;
-        setOrigin({coordinates:c,name:e.result.place_name});
-        placePin('origin',c);
-        map.current.easeTo({center:c,zoom:14,duration:900});
-      }
-    });
-    oGeo.on('clear',()=>{ 
-      setOrigin(null); 
-      setMapSelectDestMode(false);
-      if(originMarker.current){originMarker.current.remove();originMarker.current=null;} 
-    });
-
-    dGeo.on('result',e=>{
-      const c=e.result.center;
-      setDestination({coordinates:c,name:e.result.place_name});
-      placePin('dest',c);
-      map.current.easeTo({center:c,zoom:14,duration:900});
-    });
-    dGeo.on('clear',()=>{ setDestination(null); if(destMarker.current){destMarker.current.remove();destMarker.current=null;} });
-  },[]);
-
   /* ── Pins ── */
   const placePin = useCallback((type,coords) => {
     const isO=type==='origin', ref=isO?originMarker:destMarker;
@@ -1582,7 +1941,7 @@ const RoutePlanner = ({ user }) => {
   const reverseGeocode = async (lng, lat) => {
     try {
       const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${mapboxgl.accessToken}&types=poi,address,neighborhood,locality,place,district&limit=1`;
-      const res = await axios.get(url);
+      const res = await axios.get(url, { withCredentials: false });
       const feature = res.data.features?.[0];
       if (feature && feature.place_name) {
         return feature.place_name;
@@ -1604,34 +1963,31 @@ const RoutePlanner = ({ user }) => {
 
   useEffect(() => {
     if (!map.current) return;
-    
+
     const handleMapClick = async (e) => {
       if (!mapSelectDestMode) return;
-      
+
       const { lng, lat } = e.lngLat;
-      
+
       setSaveMsg('Resolving destination...');
       setTimeout(() => setSaveMsg(''), 1000);
-      
+
       const addressName = await reverseGeocode(lng, lat);
-      
+
       setDestination({
         coordinates: [lng, lat],
         name: addressName
       });
       placePin('dest', [lng, lat]);
-      
-      setTimeout(() => {
-        const dInput = document.querySelector('#geocoder-dest input');
-        if (dInput) {
-          dInput.value = addressName;
-        }
-      }, 50);
-      
+      // No more DOM poking - SearchBox reads destination.name from React state.
+
       setSaveMsg('Destination set!');
       setTimeout(() => setSaveMsg(''), 2500);
+
+      // Auto-trigger route planning when destination is set via map click
+      setTimeout(() => planRoute(), 80);
     };
-    
+
     map.current.on('click', handleMapClick);
     return () => {
       if (map.current) map.current.off('click', handleMapClick);
@@ -1641,8 +1997,7 @@ const RoutePlanner = ({ user }) => {
   /* ── Traveller (Google Maps Navigation Puck) ── */
   const cancelAnim = () => {
     if(animFrame.current) cancelAnimationFrame(animFrame.current);
-    if(dashAnimFrame.current) cancelAnimationFrame(dashAnimFrame.current);
-    animFrame.current=null; dashAnimFrame.current=null;
+    animFrame.current=null;
   };
 
   const spawnTraveller = useCallback((coords,modeIcon,color) => {
@@ -1680,7 +2035,7 @@ const RoutePlanner = ({ user }) => {
     setDistToDest(null);
 
     if (map.current) {
-      map.current.easeTo({pitch:0,bearing:0,zoom:12,duration:1200,easing:easeInOutCubic});
+      map.current.easeTo({pitch:is3D?55:0,bearing:0,zoom:12,duration:1200,easing:easeInOutCubic});
       if(travMarker.current) {
         travMarker.current.remove();
         travMarker.current = null;
@@ -1693,8 +2048,10 @@ const RoutePlanner = ({ user }) => {
       return;
     }
 
+    const clientId = window.crypto?.randomUUID?.() || `trip-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const newTrip = {
-      _id: 'trip_' + Date.now(),
+      _id: clientId,
+      clientId,
       originName: origin.name,
       destinationName: destination.name,
       originCoords: { lat: origin.coordinates[1], lng: origin.coordinates[0] },
@@ -1713,16 +2070,27 @@ const RoutePlanner = ({ user }) => {
     } catch {}
 
     try {
-      await axios.post('/api/history', {
-        originName: origin.name, destinationName: destination.name,
+      const coords = route.geometry?.coordinates || [];
+      const routeCoordinates = coords.length > 5000
+        ? Array.from({ length: 5000 }, (_, i) => coords[Math.round(i * (coords.length - 1) / 4999)])
+        : coords;
+      const { data } = await axios.post('/api/history', {
+        clientId,
+        originName: origin.name,
+        destinationName: destination.name,
         originCoords: { lat: origin.coordinates[1], lng: origin.coordinates[0] },
         destinationCoords: { lat: destination.coordinates[1], lng: destination.coordinates[0] },
-        mode: route.mode, distance: parseFloat(route.distance),
+        mode: route.mode,
         duration: parseInt(route.duration),
-        co2Saved: parseFloat(route.co2Saved), calories: route.calories || 0,
+        routeCoordinates,
       });
+      if (data?.trip) {
+        const pending = JSON.parse(localStorage.getItem('gr_trip_history') || '[]')
+          .filter((trip) => trip.clientId !== clientId);
+        localStorage.setItem('gr_trip_history', JSON.stringify(pending));
+      }
     } catch (err) {
-      console.warn('Backend history save error, trip saved to localStorage:', err);
+      console.warn('Backend history save error, trip kept in localStorage for history fallback:', err);
     }
 
     setCompletedTrip({
@@ -1737,13 +2105,19 @@ const RoutePlanner = ({ user }) => {
     setShowArrivalModal(true);
     fetchCarbon();
     fetchHistory();
-  }, [origin,destination,fetchCarbon,fetchHistory]);
+    // Drop the trip-history cache and tell every mounted view to refetch, so
+    // the new journey appears immediately instead of after a stale cache TTL.
+    invalidateCachedData('trips');
+    window.dispatchEvent(new CustomEvent('gr:history-updated'));
+    // Keep the global sidebar impact block in sync without a page reload.
+    window.dispatchEvent(new CustomEvent('gr:stats-updated'));
+  }, [origin,destination,fetchCarbon,fetchHistory,is3D]);
 
   const startRouteAnimation = useCallback((coords,modeIcon,color,loop=true,navMode=false) => {
     cancelAnim();
     if(!coords?.length) return;
     spawnTraveller(coords[0],modeIcon,color);
-    animStart.current=null; animPausedAt.current=null;
+    animStart.current=null;
 
     const BASE_DUR=Math.max(coords.length*90,10000);
 
@@ -1764,14 +2138,24 @@ const RoutePlanner = ({ user }) => {
 
       setAnimProgress(raw);
 
-      /* Voice instructions */
-      if(navMode&&voiceOn&&selectedRoute?.steps){
-        const stepPct=raw*selectedRoute.steps.length;
-        const stepIdx=Math.floor(stepPct);
-        if(stepIdx!==lastSpokenStep.current&&stepIdx<selectedRoute.steps.length){
-          lastSpokenStep.current=stepIdx;
-          speak(selectedRoute.steps[stepIdx].instruction);
+      /* Keep the turn card in sync with route progress even when voice is off.
+         Step lengths are a better guide than dividing the route into equal parts. */
+      if(navMode&&selectedRoute?.steps?.length){
+        const steps = selectedRoute.steps;
+        const totalStepDistance = steps.reduce((sum, step) => sum + (Number(step.distance) || 0), 0);
+        let remaining = raw * totalStepDistance;
+        let stepIdx = 0;
+        while (stepIdx < steps.length - 1 && remaining > (Number(steps[stepIdx].distance) || 0)) {
+          remaining -= Number(steps[stepIdx].distance) || 0;
+          stepIdx += 1;
+        }
+        if (activeStepRef.current !== stepIdx) {
+          activeStepRef.current = stepIdx;
           setActiveStep(stepIdx);
+        }
+        if(voiceOn&&stepIdx!==lastSpokenStep.current){
+          lastSpokenStep.current=stepIdx;
+          speak(steps[stepIdx].instruction);
         }
       }
 
@@ -1809,31 +2193,6 @@ const RoutePlanner = ({ user }) => {
     window.speechSynthesis.speak(utt);
   };
 
-  /* ── Playback controls ── */
-  const handlePlayPause = () => {
-    if(isPlaying){
-      cancelAnim();
-      animPausedAt.current=animProgress;
-      setIsPlaying(false);
-    } else {
-      setIsPlaying(true);
-      if(selectedRoute?.geometry?.coordinates){
-        const meta=MODE_META[selectedRoute.mode]||{};
-        animStart.current=null;
-        startRouteAnimation(selectedRoute.geometry.coordinates,meta.mapIcon,meta.color,true,isNavigating);
-      }
-    }
-  };
-
-  const handleSeek = (t) => {
-    setAnimProgress(t);
-    animPausedAt.current=t;
-    if(selectedRoute?.geometry?.coordinates){
-      const pos=interpolateRoute(selectedRoute.geometry.coordinates,t);
-      if(travMarker.current) travMarker.current.setLngLat(pos);
-    }
-  };
-
   /* ── Route layers ── */
   const clearRouteLayer = () => {
     if(!map.current) return;
@@ -1857,7 +2216,7 @@ const RoutePlanner = ({ user }) => {
       const style = map.current.getStyle();
       if (style && style.sources) {
         Object.keys(style.sources).forEach(sourceId => {
-          if (sourceId.startsWith('rp-')) {
+          if (sourceId.startsWith('rp-') && sourceId !== 'rp-terrain') {
             map.current.removeSource(sourceId);
           }
         });
@@ -1867,20 +2226,29 @@ const RoutePlanner = ({ user }) => {
     }
   };
 
-  /* Draw ALL routes simultaneously — like Google Maps */
-  const displayAllRoutes = useCallback((allRoutes,activeRoute) => {
+  /* Draw ALL routes simultaneously - like Google Maps */
+  const displayAllRoutes = useCallback((allRoutes,activeRoute,options={}) => {
     if(!map.current) return;
+    /* A fresh route overview is a flat, north-up frame. If 3D was on before
+       the user planned, sync the toggle so the control does not claim a
+       pitched view while showing a flat one. Style/night swaps keep 3D so a
+       basemap change does not silently kick the user out of the 3D view. */
+    const keep3D = options.preserve3D && is3D;
+    if (is3D && !keep3D) setIs3D(false);
     clearRouteLayer();
 
-    /* Draw inactive routes first (muted) — includes same-mode alternatives
+    /* Draw inactive routes first (muted) - includes same-mode alternatives
        so the user can see all route options on the map at once, like Google Maps.
        Previously the filter `route.mode===activeRoute.mode` hid same-mode alts. */
     allRoutes.forEach((route,i)=>{
-      if(route.id===activeRoute.id) return; // skip the SELECTED route — drawn on top
+      if(route.id===activeRoute.id) return; // skip the SELECTED route - drawn on top
+      const coordinates = getRouteCoordinates(route);
+      if (!coordinates) return;
       const color=MODE_META[route.mode]?.color||'#94a3b8';
       const isSameMode = route.mode===activeRoute.mode;
       const srcId=`rp-alt-src-${i}`;
-      map.current.addSource(srcId,{type:'geojson',data:{type:'Feature',properties:{},geometry:route.geometry}});
+      const routeGeometry = route.geometry?.type === 'Feature' ? route.geometry.geometry : route.geometry;
+      map.current.addSource(srcId,{type:'geojson',data:{type:'Feature',properties:{},geometry:routeGeometry}});
       map.current.addLayer({id:`rp-alt-casing-${i}`,type:'line',source:srcId,
         layout:{'line-join':'round','line-cap':'round'},
         paint:{'line-color':'#fff','line-width':['interpolate',['linear'],['zoom'],10,6,14,10,18,16],'line-opacity':isSameMode?0.6:0.5}
@@ -1889,53 +2257,59 @@ const RoutePlanner = ({ user }) => {
         layout:{'line-join':'round','line-cap':'round'},
         paint:{'line-color':color,'line-width':['interpolate',['linear'],['zoom'],10,3,14,6,18,10],'line-opacity':isSameMode?0.55:0.4,'line-dasharray':isSameMode?[3,2]:[1,0]}
       });
-      /* Click to select */
-      map.current.on('click',`rp-alt-${i}`,()=>selectRoute(route));
+      /* Click to select. Route the call through a ref so the handler never
+         captures a routes array from an earlier plan. */
+      map.current.on('click',`rp-alt-${i}`,()=>selectRouteRef.current?.(route));
       map.current.on('mouseenter',`rp-alt-${i}`,()=>map.current.getCanvas().style.cursor='pointer');
       map.current.on('mouseleave',`rp-alt-${i}`,()=>map.current.getCanvas().style.cursor='');
     });
 
     /* Draw active route on top */
+    const activeCoordinates = getRouteCoordinates(activeRoute);
+    const routeGeometry = activeRoute.geometry?.type === 'Feature' ? activeRoute.geometry.geometry : activeRoute.geometry;
     const color=MODE_META[activeRoute.mode]?.color||'#10b981';
-    map.current.addSource('rp-route',{type:'geojson',data:{type:'Feature',properties:{},geometry:activeRoute.geometry}});
-    map.current.addLayer({id:'rp-halo',type:'line',source:'rp-route',layout:{'line-join':'round','line-cap':'round'},
+    if (activeCoordinates) {
+      map.current.addSource('rp-route',{type:'geojson',data:{type:'Feature',properties:{},geometry:routeGeometry}});
+      map.current.addLayer({id:'rp-halo',type:'line',source:'rp-route',layout:{'line-join':'round','line-cap':'round'},
       paint:{'line-color':color,'line-width':['interpolate',['linear'],['zoom'],10,20,14,32,18,48],'line-opacity':0.08,'line-blur':10}
-    });
-    map.current.addLayer({id:'rp-casing',type:'line',source:'rp-route',layout:{'line-join':'round','line-cap':'round'},
+      });
+      map.current.addLayer({id:'rp-casing',type:'line',source:'rp-route',layout:{'line-join':'round','line-cap':'round'},
       paint:{'line-color':'#ffffff','line-width':['interpolate',['linear'],['zoom'],10,8,14,14,18,20],'line-opacity':1}
-    });
-    map.current.addLayer({id:'rp-fill',type:'line',source:'rp-route',layout:{'line-join':'round','line-cap':'round'},
+      });
+      map.current.addLayer({id:'rp-fill',type:'line',source:'rp-route',layout:{'line-join':'round','line-cap':'round'},
       paint:{'line-color':color,'line-width':['interpolate',['linear'],['zoom'],10,5,14,9,18,14],'line-opacity':0.95}
-    });
-    map.current.addLayer({id:'rp-dash',type:'line',source:'rp-route',layout:{'line-join':'round','line-cap':'round'},
-      paint:{'line-color':'rgba(255,255,255,0.9)','line-width':['interpolate',['linear'],['zoom'],10,1.5,14,2.5,18,4],'line-dasharray':[0,4,3]}
-    });
-
-    let dashStep=0;
-    const animDash=()=>{
-      if(!map.current?.getLayer('rp-dash')) return;
-      dashStep=(dashStep+0.28)%7;
-      map.current.setPaintProperty('rp-dash','line-dasharray',[dashStep*0.3,4,3]);
-      dashAnimFrame.current=requestAnimationFrame(animDash);
-    };
-    requestAnimationFrame(animDash);
-
-    /* Fit bounds */
-    const allCoords=allRoutes.flatMap(r=>r.geometry?.coordinates||[]);
+      });
+    }
+    /* Frame the chosen route, not every alternative. A distant alternative
+       should never shrink the primary route to a tiny overview. */
+    const allCoords=activeCoordinates || [origin?.coordinates, destination?.coordinates].filter(isValidMapCoordinate);
     if(allCoords.length){
       const bounds=new mapboxgl.LngLatBounds();
       allCoords.forEach(c=>bounds.extend(c));
-      const desktopLeftPad = (window.innerWidth > 768) ? (sidebarWidth + 50) : 40;
-      map.current.fitBounds(bounds,{padding:{top:80,bottom:isNavigating?260:80,left:desktopLeftPad,right:80},duration:1400,easing:easeInOutCubic,pitch:0,bearing:0});
+      if (!bounds.isEmpty() && [bounds.getWest(),bounds.getSouth(),bounds.getEast(),bounds.getNorth()].every(Number.isFinite)) {
+        const desktopLeftPad = (window.innerWidth > 768) ? (sidebarWidth + 50) : 40;
+        if (allCoords.length === 1) {
+          map.current.easeTo({center:allCoords[0],zoom:14,duration:700,pitch:keep3D?55:0});
+        } else {
+          try {
+            map.current.fitBounds(bounds,{padding:{top:80,bottom:isNavigating?260:80,left:desktopLeftPad,right:80},duration:1400,easing:easeInOutCubic,pitch:keep3D?55:0,bearing:0,maxZoom:16});
+          } catch (error) {
+            console.warn('Could not fit map to route bounds:', error?.message);
+            if (allCoords[0]) map.current.easeTo({center:allCoords[0],zoom:13,duration:500});
+          }
+        }
+      }
     }
 
     /* Traveller */
     const meta=MODE_META[activeRoute.mode]||{};
-    startRouteAnimation(activeRoute.geometry.coordinates,meta.mapIcon,meta.color,true,false);
-  },[startRouteAnimation,isNavigating]);
+    if (activeCoordinates) startRouteAnimation(activeCoordinates,meta.mapIcon,meta.color,true,false);
+    else toast('This route has no valid map path. Showing its start and destination instead.', 'error');
+  },[startRouteAnimation,isNavigating,is3D,origin,destination,sidebarWidth]);
 
   const selectRoute = useCallback((route) => {
     setSelectedRoute(route);
+    setActiveModeView(route.mode);
     setPanel('routes');
     setActiveStep(null);
     setIsNavigating(false);
@@ -1943,46 +2317,114 @@ const RoutePlanner = ({ user }) => {
     if(routes.length>0) displayAllRoutes(routes,route);
     else displayAllRoutes([route],route);
   },[routes,displayAllRoutes]);
+  selectRouteRef.current = selectRoute;
 
-  /* ── Traffic toggle ── */
-  const toggleTraffic = useCallback(() => {
-    if(!map.current) return;
-    setTraffic(v=>{
-      const next=!v;
-      if(next){
-        if(!map.current.getSource('mapbox-traffic')){
-          map.current.addSource('mapbox-traffic',{type:'vector',url:'mapbox://mapbox.mapbox-traffic-v1'});
-        }
-        if(!map.current.getLayer('traffic-layer')){
-          map.current.addLayer({
-            id:'traffic-layer', type:'line',
-            source:'mapbox-traffic', 'source-layer':'traffic',
-            paint:{
-              'line-width':2.5,
-              'line-color':[
-                'match',['get','congestion'],
-                'low','#22c55e','moderate','#f59e0b','heavy','#ef4444','severe','#7f1d1d',
-                '#94a3b8'
-              ],
-              'line-opacity':0.82,
-            },
-          },'rp-casing');
-        }
-      } else {
-        if(map.current.getLayer('traffic-layer')) map.current.removeLayer('traffic-layer');
-      }
-      return next;
+  /* Attach nearby mapped stop context to transit estimates once, after the
+     Directions response lands. The effect is idempotent: enriched routes
+     are skipped on the next pass, so it cannot loop. */
+  useEffect(() => {
+    const pending = routes.filter((r) => r.mode === 'transit' && !r.transit);
+    if (!pending.length || !origin?.coordinates || !destination?.coordinates) return undefined;
+    let cancelled = false;
+    (async () => {
+      const token = mapboxgl.accessToken;
+      const enriched = await Promise.all(
+        pending.map(async (r) => {
+          const transit = await buildTransitJourney(r, origin, destination, token);
+          const totalMin = transit.available
+            ? transit.board.walkMin + transit.waitMin + transit.rideMin + transit.alight.walkMin
+            : Number(r.duration);
+          const arrival = new Date(Date.now() + totalMin * 60000)
+            .toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+          return {
+            ...r,
+            transit,
+            steps: [],
+            duration: totalMin,
+            estimatedArrival: arrival,
+          };
+        })
+      );
+      if (cancelled) return;
+      const byId = new Map(enriched.map((r) => [r.id, r]));
+      setRoutes((prev) => prev.map((r) => byId.get(r.id) || r));
+      setSelectedRoute((prev) => (prev && byId.get(prev.id)) || prev);
+    })();
+    return () => { cancelled = true; };
+  }, [routes, origin, destination]);
+
+  /* Mapbox needs an explicit resize when the pinned sidebar changes the
+     viewport width; otherwise the canvas keeps its old projection. */
+  useEffect(() => {
+    const container = mapContainer.current;
+    if (!container || !window.ResizeObserver) return undefined;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(container._grResizeTimer);
+      container._grResizeTimer = window.setTimeout(() => map.current?.resize(), 120);
     });
-  },[]);
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(container._grResizeTimer);
+    };
+  }, []);
+
+  /* ── Traffic ──
+     `applyTraffic` is separate from the click handler because a style swap
+     tears custom layers down. The old code called the toggle on style.load,
+     which silently turned traffic *off* after every style change. */
+  const applyTraffic = useCallback((enabled) => {
+    const m = map.current;
+    if (!m || !m.getStyle()) return;
+    try {
+      if (!enabled) {
+        if (m.getLayer('traffic-layer')) m.removeLayer('traffic-layer');
+        return;
+      }
+      if (!m.getSource('mapbox-traffic')) {
+        m.addSource('mapbox-traffic', { type: 'vector', url: 'mapbox://mapbox.mapbox-traffic-v1' });
+      }
+      if (m.getLayer('traffic-layer')) return;
+      const style = m.getStyle();
+      const routeCasing = m.getLayer('rp-casing') ? 'rp-casing' : null;
+      const firstSymbol = style?.layers?.find((layer) => layer.type === 'symbol');
+      m.addLayer({
+        id: 'traffic-layer',
+        type: 'line',
+        source: 'mapbox-traffic',
+        'source-layer': 'traffic',
+        minzoom: 7,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.4, 12, 3, 16, 6.5],
+          'line-color': [
+            'match', ['get', 'congestion'],
+            'low', '#3E8E5A',
+            'moderate', '#C98A2E',
+            'heavy', '#C4453A',
+            'severe', '#7A1F1A',
+            '#98A39B',
+          ],
+          'line-opacity': 0.88,
+        },
+      }, routeCasing || firstSymbol?.id);
+    } catch (err) {
+      console.warn('Traffic layer unavailable:', err?.message);
+    }
+  }, []);
+
+  const toggleTraffic = useCallback(() => {
+    if (!map.current) return;
+    const next = !traffic;
+    setTraffic(next);
+    applyTraffic(next);
+  }, [traffic, applyTraffic]);
 
   /* ── Map style toggle (FIXED - no fog on satellite) ── */
   const toggleStyle = useCallback(() => {
     if(!map.current||isStyleLoading.current) return;
     isStyleLoading.current=true;
 
-    const styles = nightMode
-      ? { current:'navigation-night-v1', next:'satellite-streets-v12' }
-      : { current:'streets-v12',         next:'satellite-streets-v12' };
     const next = mapStyle==='streets-v12'||mapStyle==='navigation-night-v1'
       ? 'satellite-streets-v12' : (nightMode?'navigation-night-v1':'streets-v12');
 
@@ -1996,13 +2438,14 @@ const RoutePlanner = ({ user }) => {
       if(next==='streets-v12'){
         try { map.current.setFog({color:'rgb(248,250,252)','high-color':'rgb(219,234,254)','horizon-blend':0.04}); } catch {}
       }
-      if(routes.length>0&&selectedRoute) displayAllRoutes(routes,selectedRoute);
-      else if(selectedRoute) displayAllRoutes([selectedRoute],selectedRoute);
+      if(routes.length>0&&selectedRoute) displayAllRoutes(routes,selectedRoute,{preserve3D:true});
+      else if(selectedRoute) displayAllRoutes([selectedRoute],selectedRoute,{preserve3D:true});
       if(originMarker.current&&origin) placePin('origin',origin.coordinates);
       if(destMarker.current&&destination) placePin('dest',destination.coordinates);
-      if(traffic) toggleTraffic();
+      if(traffic) applyTraffic(true);
+      if(is3D) add3DBuildings();
     });
-  },[mapStyle,nightMode,routes,selectedRoute,origin,destination,displayAllRoutes,placePin,traffic,toggleTraffic]);
+  },[mapStyle,nightMode,routes,selectedRoute,origin,destination,displayAllRoutes,placePin,traffic,applyTraffic,is3D,add3DBuildings]);
 
   /* ── Night mode toggle ── */
   const toggleNightMode = () => {
@@ -2020,9 +2463,11 @@ const RoutePlanner = ({ user }) => {
       if(!next){
         try { map.current.setFog({color:'rgb(248,250,252)','high-color':'rgb(219,234,254)','horizon-blend':0.04}); } catch {}
       }
-      if(routes.length>0&&selectedRoute) displayAllRoutes(routes,selectedRoute);
+      if(routes.length>0&&selectedRoute) displayAllRoutes(routes,selectedRoute,{preserve3D:true});
       if(originMarker.current&&origin) placePin('origin',origin.coordinates);
       if(destMarker.current&&destination) placePin('dest',destination.coordinates);
+      if(traffic) applyTraffic(true);
+      if(is3D) add3DBuildings(next);
     });
   };
 
@@ -2040,28 +2485,46 @@ const RoutePlanner = ({ user }) => {
     } catch { setElevData([]); }
   },[]);
 
-  /* ── Plan route ── */
-  const planRoute = async () => {
-    if(!origin||!destination) return;
+  /* ── Plan route ──
+     `destOverride` is passed by SearchBox on selection. It avoids the stale
+     state closure that previously made auto-planning silently do nothing
+     (the callback fired before React committed the new destination). */
+  const planRoute = async (destOverride) => {
+    const originNow = originRef.current || origin;
+    const destinationNow = (destOverride?.coordinates ? destOverride : null)
+      || destinationRef.current || destination;
+    if(!originNow||!destinationNow) return;
     if(!modes.length) { toast('Select at least one transport mode.', 'warning'); return; }
-    setShowModal(false); setLoading(true); setRoutes([]); setSelectedRoute(null);
+    const routableModes = modes.filter((mode) => ROUTABLE_MODES.includes(mode));
+    setShowModal(false); setRoutes([]); setSelectedRoute(null);
     setMapSelectDestMode(false);
     cancelAnim();
     if(travMarker.current){travMarker.current.remove();travMarker.current=null;}
 
+    if (!routableModes.length && modes.includes('transit')) {
+      setLoading(false);
+      setPanel('routes');
+      setSearchCollapsed(true);
+      setActiveModeView('transit');
+      clearRouteLayer();
+      return;
+    }
+
+    setLoading(true);
+
     try {
       const res=await axios.post('/api/route',{
-        origin:{coordinates:origin.coordinates,name:origin.name},
-        destination:{coordinates:destination.coordinates,name:destination.name},
-        transportModes:modes,
+        origin:{coordinates:originNow.coordinates,name:originNow.name},
+        destination:{coordinates:destinationNow.coordinates,name:destinationNow.name},
+        transportModes:routableModes,
         departureTime:departureTime||undefined,
       });
 
       /* Save to recent */
       const recentEntry={
-        originName:origin.name, destName:destination.name,
-        originCoords:origin.coordinates, destCoords:destination.coordinates,
-        mode:modes[0], date:new Date().toLocaleDateString(),
+        originName:originNow.name, destName:destinationNow.name,
+        originCoords:originNow.coordinates, destCoords:destinationNow.coordinates,
+        mode:routableModes[0], date:new Date().toLocaleDateString(),
       };
       const prev=JSON.parse(localStorage.getItem(RECENT_ROUTES_KEY)||'[]');
       localStorage.setItem(RECENT_ROUTES_KEY,JSON.stringify([recentEntry,...prev.slice(0,4)]));
@@ -2071,9 +2534,10 @@ const RoutePlanner = ({ user }) => {
         setRoutes(data); setPanel('routes'); setSearchCollapsed(true);
         const first=data[0];
         setSelectedRoute(first);
+        setActiveModeView(first.mode);
         displayAllRoutes(data,first);
-        fetchWeather(destination.coordinates[1],destination.coordinates[0]);
-        fetchAqi(destination.coordinates[1],destination.coordinates[0]);
+        fetchWeather(destinationNow.coordinates[1],destinationNow.coordinates[0]);
+        fetchAqi(destinationNow.coordinates[1],destinationNow.coordinates[0]);
         fetchElevation(first.geometry?.coordinates||[]);
       } else { toast('No routes found. Try different locations.', 'warning'); }
     } catch(err){
@@ -2134,12 +2598,30 @@ const RoutePlanner = ({ user }) => {
 
   /* ── Navigation ── */
   const startNav = useCallback((route, forceGPS = null) => {
-    setIsNavigating(true); setPanel('directions'); setActiveStep(0);
+    /* Transit has no live vehicle feed, so a GPS turn-by-turn HUD would be
+       fiction. Open the journey plan instead and focus the boarding stop. */
+    if (route.mode === 'transit') {
+      setIsNavigating(false);
+      setActiveStep(null);
+      setPanel('directions');
+      if (isValidMapCoordinate(route.transit?.board?.coordinates) && map.current) {
+        map.current.easeTo({ center: route.transit.board.coordinates, zoom: 15.5, pitch: is3D ? 55 : 0, bearing: 0, duration: 900 });
+      }
+      return;
+    }
+    const coords = getRouteCoordinates(route);
+    if (!coords) {
+      toast('This route does not contain a valid map path. Please choose another route.', 'error');
+      return;
+    }
+    is3DRef.current = true;
+    setIs3D(true);
+    add3DBuildings();
+    setIsNavigating(true); setPanel('directions'); setActiveStep(0); activeStepRef.current=0;
     lastSpokenStep.current=-1; navStartTime.current=Date.now();
     cancelAnim();
     
     const meta=MODE_META[route.mode]||{};
-    const coords=route?.geometry?.coordinates||[];
     
     if (forceGPS === true) {
       setUseGPS(true);
@@ -2170,6 +2652,8 @@ const RoutePlanner = ({ user }) => {
         (pos) => {
           const { latitude, longitude, heading } = pos.coords;
           const currentPos = [longitude, latitude];
+          userLiveLocation.current = currentPos;
+          lastGPSCoordRef.current = currentPos;
 
           // Capture heading for the compass button (null when stationary or unsupported)
           if (heading != null && !Number.isNaN(heading)) {
@@ -2185,7 +2669,7 @@ const RoutePlanner = ({ user }) => {
           }
 
           if (map.current) {
-            map.current.easeTo({ center: currentPos, zoom: 17, pitch: 55, duration: 800 });
+            map.current.easeTo({ center: currentPos, zoom: 17, pitch: is3DRef.current ? 55 : 0, duration: 800, easing: easeInOutCubic });
           }
 
           if (lastGPSCoordRef.current) {
@@ -2273,7 +2757,7 @@ const RoutePlanner = ({ user }) => {
           toast('GPS tracking error: ' + err.message + '. Falling back to simulation mode.', 'error', 5000);
           setUseGPS(false);
           const meta = MODE_META[selectedRouteRef.current?.mode] || {};
-          const coords = selectedRouteRef.current?.geometry?.coordinates || [];
+          const coords = getRouteCoordinates(selectedRouteRef.current) || [];
           if(coords.length) startRouteAnimation(coords,meta.mapIcon,meta.color,false,true);
         },
         geoOptions
@@ -2285,10 +2769,23 @@ const RoutePlanner = ({ user }) => {
       if(voiceOnRef.current) speak(`Starting navigation preview. ${route.duration} minutes to destination.`);
     }
     
-    map.current.easeTo({center:origin?.coordinates,bearing:0,pitch:55,zoom:17,duration:1600,easing:easeInOutCubic});
-  },[startRouteAnimation,origin,useGPS,spawnTraveller,handleTripCompletion]);
+    map.current.easeTo({center:coords[0],bearing:0,pitch:is3DRef.current?55:0,zoom:Math.max(map.current.getZoom(),15.5),duration:1200,easing:easeInOutCubic});
+  },[startRouteAnimation,origin,useGPS,spawnTraveller,handleTripCompletion,is3D,add3DBuildings]);
 
   const stopNav = useCallback(()=>{
+    // If the user reaches the destination and taps End before the 50 m
+    // auto-arrival check fires, finish the trip instead of silently throwing
+    // it away. Physical-travel verification still applies.
+    if (isNavigating && useGPS && selectedRoute && distToDest !== null && distToDest <= 100) {
+      const totalDistanceKm = parseFloat(selectedRoute.distance) || 1;
+      const minRequiredKm = Math.min(totalDistanceKm * 0.6, 0.15);
+      if (physicalTraveledKmRef.current >= minRequiredKm || totalDistanceKm < 0.2) {
+        isTripVerifiedRef.current = true;
+        handleTripCompletion(selectedRoute, true);
+        return;
+      }
+    }
+
     setIsNavigating(false); setActiveStep(null); setPanel('routes');
     if(window.speechSynthesis) window.speechSynthesis.cancel();
     lastSpokenStep.current=-1; navStartTime.current=null; cancelAnim();
@@ -2304,12 +2801,12 @@ const RoutePlanner = ({ user }) => {
       setTimeout(() => setSaveMsg(''), 4000);
     }
 
-    map.current.easeTo({pitch:0,bearing:0,zoom:12,duration:1200,easing:easeInOutCubic});
+    map.current.easeTo({pitch:is3D?55:0,bearing:0,zoom:12,duration:1200,easing:easeInOutCubic});
     if(selectedRoute?.geometry?.coordinates){
       const meta=MODE_META[selectedRoute.mode]||{};
       startRouteAnimation(selectedRoute.geometry.coordinates,meta.mapIcon,meta.color,true,false);
     }
-  },[selectedRoute,startRouteAnimation]);
+  },[selectedRoute,startRouteAnimation,is3D,isNavigating,useGPS,distToDest,handleTripCompletion]);
 
   const focusStep = useCallback((step,idx)=>{
     setActiveStep(idx);
@@ -2354,43 +2851,37 @@ const RoutePlanner = ({ user }) => {
 
 
 
-  /* ── Swap ── */
+  /* ── Swap ──
+     No longer pokes the DOM - the SearchBox component reads origin/destination
+     from React state, so swapping state is enough. The pin positions update
+     via the next render. */
   const swap = ()=>{
-    const tmp=origin; setOrigin(destination); setDestination(tmp);
-    const oI=document.querySelector('#geocoder-origin input');
-    const dI=document.querySelector('#geocoder-dest input');
-    if(oI) oI.value=destination?.name||'';
-    if(dI) dI.value=origin?.name||'';
-    if(destination) placePin('origin',destination.coordinates);
-    if(origin)      placePin('dest',origin.coordinates);
+    const tmp = origin;
+    setOrigin(destination);
+    setDestination(tmp);
+    if(destination) placePin('origin', destination.coordinates);
+    if(tmp)        placePin('dest', tmp.coordinates);
     clearRouteLayer(); setRoutes([]); setSelectedRoute(null);
   };
 
-  /* ── GPS Locate Me ── */
+  /* ── GPS Locate Me ──
+     No longer pokes the DOM - just sets React state. The SearchBox reads
+     origin.name and renders it in the active-origin pill automatically. */
   const handleGpsClick = () => {
     setSaveMsg('Getting current location...');
     setTimeout(() => setSaveMsg(''), 2500);
-
-    const input = document.querySelector('#geocoder-origin input');
-    if (input) {
-      input.value = 'Locating...';
-    }
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const { latitude, longitude } = pos.coords;
         const coords = [longitude, latitude];
-        
+
         setOrigin({ coordinates: coords, name: 'Current Location' });
         placePin('origin', coords);
-        
-        if (input) {
-          input.value = 'Current Location';
-        }
-        
+
         map.current.easeTo({ center: coords, zoom: 15, duration: 1200 });
         setMapSelectDestMode(true);
-        
+
         setSaveMsg('Current location set! Click on map to set destination.');
         setTimeout(() => setSaveMsg(''), 3500);
       },
@@ -2398,10 +2889,6 @@ const RoutePlanner = ({ user }) => {
         console.error(err);
         setSaveMsg('Failed to get location');
         setTimeout(() => setSaveMsg(''), 2500);
-        
-        if (input) {
-          input.value = '';
-        }
         setOrigin(null);
         if (originMarker.current) {
           originMarker.current.remove();
@@ -2421,13 +2908,11 @@ const RoutePlanner = ({ user }) => {
     setPanel('search'); setIsNavigating(false); setAnimProgress(0); setElevData([]);
     setSearchCollapsed(false);
     clearRouteLayer();
-    if(originGeoRef.current) originGeoRef.current.clear();
-    if(destGeoRef.current)   destGeoRef.current.clear();
-    map.current.easeTo({center:[77.2090,28.6139],zoom:12,pitch:0,bearing:0,duration:1200});
+    map.current.easeTo({center:[77.2090,28.6139],zoom:12,pitch:is3D?55:0,bearing:0,duration:1200});
   };
 
   /* ── Fetches ── */
-/* ── fetchWeather — calls your backend, key stays server-side ── */
+/* ── fetchWeather - calls your backend, key stays server-side ── */
 const fetchWeather = async (lat, lon) => {
   try {
     const r = await axios.get(`/api/weather?lat=${lat}&lon=${lon}`);
@@ -2438,7 +2923,7 @@ const fetchWeather = async (lat, lon) => {
   }
 };
 
-/* ── fetchAqi — calls your backend, key stays server-side ── */
+/* ── fetchAqi - calls your backend, key stays server-side ── */
 const fetchAqi = async (lat, lon) => {
   try {
     const r = await axios.get(`/api/aqi?lat=${lat}&lon=${lon}`);
@@ -2451,7 +2936,6 @@ const fetchAqi = async (lat, lon) => {
   }
 };
   const wxIcon=c=>({'01d':'Sunny','01n':'Clear','02d':'Partly Cloudy','02n':'Cloudy','03d':'Cloudy','04d':'Overcast','09d':'Rain','10d':'Showers','11d':'Thunderstorm','13d':'Snow','50d':'Fog'}[c]||'');
-  const LOAD_MSGS=['Finding routes…','Calculating CO₂…','Comparing modes…','Optimising…'];
 
   const handleRecentSelect=(r)=>{
     const oI=document.querySelector('#geocoder-origin input');
@@ -2463,6 +2947,19 @@ const fetchAqi = async (lat, lon) => {
     if(r.originCoords) placePin('origin',r.originCoords);
     if(r.destCoords)   placePin('dest',r.destCoords);
   };
+
+  /* Distance to the *end of the current maneuver*, not the whole route.
+     Steps carry their own distances, so progress across the route can be
+     mapped onto the current step for a live countdown in the HUD. */
+  const navDistanceToTurn = (() => {
+    const steps = selectedRoute?.steps || [];
+    if (!steps.length) return null;
+    const idx = Math.min(activeStep ?? 0, steps.length - 1);
+    const stepEnd = steps.slice(0, idx + 1).reduce((sum, s) => sum + (s.distance || 0), 0);
+    const totalStepDistance = steps.reduce((sum, s) => sum + (s.distance || 0), 0);
+    const travelled = (animProgress || 0) * totalStepDistance;
+    return Math.max(0, stepEnd - travelled);
+  })();
 
   /* ─── RENDER ─────────────────────────────────────────── */
   return (
@@ -2558,13 +3055,6 @@ const fetchAqi = async (lat, lon) => {
         .rp-scroll{flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--border-color) transparent;}
         .rp-scroll::-webkit-scrollbar{width:4px;}
         .rp-scroll::-webkit-scrollbar-thumb{background:var(--border-color);border-radius:2px;}
-
-        /* Chips */
-        .rp-chips{display:flex;gap:6px;padding:10px 14px 0;overflow-x:auto;scrollbar-width:none;}
-        .rp-chips::-webkit-scrollbar{display:none;}
-        .rp-chip{display:flex;align-items:center;gap:5px;padding:6px 13px;border-radius:20px;border:1.5px solid var(--border-color);background:var(--bg-primary);color:var(--text-secondary);font-size:13px;font-weight:600;cursor:pointer;transition:all 0.18s;white-space:nowrap;font-family:inherit;flex-shrink:0;}
-        .rp-chip:hover{border-color:var(--text-muted);background:var(--hover-bg);}
-        .rp-chip.on{background:var(--bg-secondary);border-color:var(--cc);color:var(--cc);box-shadow:0 2px 8px color-mix(in srgb,var(--cc) 18%,transparent);}
 
         /* Cards */
         .rp-cards{padding:10px 12px 14px;display:flex;flex-direction:column;gap:8px;}
@@ -2736,10 +3226,773 @@ const fetchAqi = async (lat, lon) => {
         .rp-tl-row{display:flex;align-items:center;gap:7px;margin-bottom:4px;}
         .rp-tl-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;}
 
+        /* ═══════════════════════════════════════════════════════
+           PLANNER SURFACE - ruled editorial UI
+           Replaces the old gradient cards, glow rings and glass
+           panels. Everything below is intentionally flat: hairlines,
+           paper, ink, and one forest accent.
+        ═══════════════════════════════════════════════════════ */
+        .rp-shell{
+          font-family:'Outfit',system-ui,-apple-system,sans-serif;
+          background:var(--bg-primary);
+        }
+        .rp-sidebar{
+          background:var(--bg-primary);
+          border-right:1px solid var(--border-color);
+          box-shadow:none;
+        }
+        .rp-header{
+          padding:16px 16px 12px;
+          background:var(--bg-primary);
+          border-bottom:1px solid var(--border-color);
+        }
+        .rp-hrow{gap:4px;margin-bottom:12px;}
+        .rp-logo-name{
+          font-family:'Newsreader',Georgia,serif;
+          font-weight:600;
+          letter-spacing:-0.025em;
+          line-height:1.1;
+        }
+        .rp-logo-eyebrow{
+          display:block;
+          font-family:'Outfit',sans-serif;
+          font-size:0.58rem;
+          font-weight:600;
+          letter-spacing:0.14em;
+          text-transform:uppercase;
+          color:var(--text-muted);
+          margin-bottom:3px;
+        }
+        .rp-hbtn{
+          width:30px;height:30px;border-radius:7px;
+          border:1px solid transparent;
+          background:transparent;
+          color:var(--text-secondary);
+        }
+        .rp-hbtn:hover{
+          background:var(--hover-bg);
+          border-color:transparent;
+          color:var(--primary);
+        }
+        .rp-hbtn.on{
+          background:var(--primary-soft);
+          border-color:transparent;
+          color:var(--primary);
+        }
+        .rp-hbtn.night{
+          background:var(--primary-soft);
+          border-color:transparent;
+          color:var(--primary);
+        }
+
+        /* Carbon ledger: ruled columns, no dark dashboard */
+        .rp-carbon{
+          display:grid;
+          grid-template-columns:repeat(3,1fr);
+          gap:0;
+          background:transparent;
+          border-top:1px solid var(--border-color);
+          border-bottom:1px solid var(--border-color);
+          border-radius:0;
+          padding:10px 0 8px;
+          overflow:visible;
+        }
+        .rp-carbon::after{display:none;}
+        .rp-cs{
+          flex:none;
+          text-align:left;
+          padding:0 0 0 12px;
+          border-left:1px solid var(--border-color);
+          min-width:0;
+        }
+        .rp-cs:first-child{padding-left:0;border-left:0;}
+        .rp-cv{
+          display:block;
+          font-family:'Outfit',sans-serif;
+          font-size:1.05rem;
+          font-weight:600;
+          color:var(--text-primary);
+          letter-spacing:-0.02em;
+          line-height:1.05;
+          font-variant-numeric:tabular-nums;
+        }
+        .rp-cl{
+          display:block;
+          font-size:0.56rem;
+          color:var(--text-muted);
+          text-transform:uppercase;
+          letter-spacing:0.09em;
+          margin-top:3px;
+          font-weight:500;
+        }
+        .rp-cdv{display:none;}
+        .rp-cgoal{color:var(--primary);}
+        .rp-cbar-wrap{
+          grid-column:1 / -1;
+          position:relative;
+          height:2px;
+          margin-top:9px;
+          background:var(--border-color);
+        }
+        .rp-cbar{
+          height:100%;
+          width:100%;
+          background:var(--primary);
+          transform-origin:left;
+          transition:transform 0.8s ease;
+        }
+
+        /* Tabs */
+        .rp-tabs{
+          display:flex;
+          gap:18px;
+          margin:0 16px;
+          border-bottom:1px solid var(--border-color);
+          flex-shrink:0;
+        }
+        .rp-tab{
+          position:relative;
+          border:0;
+          background:none;
+          padding:9px 0 10px;
+          margin-bottom:-1px;
+          border-bottom:2px solid transparent;
+          color:var(--text-muted);
+          font-family:inherit;
+          font-size:0.76rem;
+          font-weight:500;
+          cursor:pointer;
+          transition:color 0.15s ease,border-color 0.15s ease;
+        }
+        .rp-tab:hover{color:var(--text-primary);}
+        .rp-tab.active{
+          color:var(--text-primary);
+          border-bottom-color:var(--primary);
+          font-weight:600;
+        }
+
+        /* Search */
+        .rp-search{
+          margin:14px 16px 0;
+          background:var(--bg-card);
+          border:1px solid var(--border-color);
+          border-radius:12px;
+          box-shadow:none;
+        }
+        .rp-search-head{
+          padding:14px 14px 2px;
+          display:flex;
+          align-items:baseline;
+          justify-content:space-between;
+          gap:10px;
+        }
+        .rp-search-title{
+          font-family:'Newsreader',Georgia,serif;
+          font-size:1.22rem;
+          font-weight:600;
+          letter-spacing:-0.02em;
+          color:var(--text-primary);
+        }
+        .rp-search-kicker{
+          font-size:0.58rem;
+          font-weight:600;
+          letter-spacing:0.1em;
+          text-transform:uppercase;
+          color:var(--text-muted);
+        }
+        .rp-modes{
+          display:grid;
+          grid-template-columns:repeat(3,minmax(0,1fr));
+          gap:6px;
+          padding:12px 12px 4px;
+        }
+        .rp-mode{
+          height:46px;
+          border:1px solid rgba(74,124,89,0.24);
+          border-radius:11px;
+          background:var(--primary-soft);
+          color:var(--primary);
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          gap:6px;
+          font-family:inherit;
+          font-size:0.8rem;
+          font-weight:600;
+          cursor:pointer;
+          transition:background 0.15s ease,border-color 0.15s ease,color 0.15s ease,box-shadow 0.15s ease;
+          min-width:0;
+        }
+        .rp-mode:hover{
+          border-color:var(--primary);
+          background:rgba(74,124,89,0.16);
+          color:var(--primary);
+        }
+        .rp-mode.on{
+          background:var(--primary);
+          border-color:var(--primary);
+          color:var(--text-inverse);
+          font-weight:600;
+          box-shadow:0 8px 18px -14px rgba(74,124,89,0.85);
+        }
+        .rp-mode svg{flex-shrink:0;}
+        .rp-sfoot{padding:10px 12px 12px;gap:6px;}
+        .rp-swap{
+          width:38px;height:44px;border-radius:7px;border:1px solid var(--border-color);
+          background:var(--bg-primary);color:var(--text-secondary);
+        }
+        .rp-swap:hover:not(:disabled){
+          border-color:var(--primary);color:var(--primary);
+          background:var(--hover-bg);transform:none;
+        }
+        .rp-clear{
+          height:44px;padding:0 10px;border-radius:7px;
+          border:1px solid var(--border-color);
+          background:var(--bg-primary);color:var(--text-secondary);
+        }
+        .rp-clear:hover{background:var(--hover-bg);color:var(--text-primary);}
+        .rp-find{
+          height:48px;border-radius:10px;
+          background:var(--primary);
+          color:#fff;font-size:0.86rem;font-weight:600;
+          box-shadow:none;
+        }
+        .rp-find:hover:not(:disabled){
+          background:var(--primary-hover);
+          box-shadow:none;transform:none;
+        }
+
+        /* Scroll */
+        .rp-scroll{scrollbar-color:var(--border-color) transparent;}
+
+        /* Mode strip - one tab per mode the server actually returned */
+        .rp-mode-strip{
+          display:flex;align-items:stretch;
+          margin:0 16px;
+          border-bottom:1px solid var(--border-color);
+          position:sticky;top:0;z-index:4;
+          background:var(--bg-primary);
+        }
+        .rp-mode-tab{
+          flex:1 1 0;min-width:0;
+          display:flex;flex-direction:column;align-items:center;gap:3px;
+          padding:10px 2px 8px;
+          border:0;border-bottom:2px solid transparent;
+          background:none;color:var(--text-muted);
+          font-family:inherit;cursor:pointer;
+          transition:color 0.15s ease,border-color 0.15s ease;
+        }
+        .rp-mode-tab:hover{color:var(--text-primary);}
+        .rp-mode-tab.on{color:var(--text-primary);border-bottom-color:var(--primary);}
+        .rp-mode-tab-ico{display:flex;color:var(--cc,var(--primary));opacity:0.55;}
+        .rp-mode-tab.on .rp-mode-tab-ico{opacity:1;}
+        .rp-mode-tab-label{font-size:0.7rem;font-weight:500;line-height:1;}
+        .rp-mode-tab.on .rp-mode-tab-label{font-weight:600;}
+        .rp-mode-tab-time{font-size:0.62rem;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap;}
+        .rp-mode-tab.on .rp-mode-tab-time{color:var(--primary);font-weight:600;}
+
+        /* Route cards */
+        .rp-cards{padding:12px 16px 22px;gap:10px;}
+        .rp-card{
+          background:var(--bg-card);
+          border:1px solid var(--border-color);
+          border-radius:12px;
+          padding:14px 15px;
+          box-shadow:none;
+          overflow:visible;
+        }
+        .rp-card:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+        .rp-card::before{display:none;}
+        .rp-card:hover{
+          background:var(--bg-card);
+          border-color:color-mix(in srgb,var(--cc,var(--primary)) 40%,var(--border-color));
+          box-shadow:none;
+        }
+        .rp-card.sel{
+          background:var(--bg-card);
+          border-color:var(--primary);
+          box-shadow:none;
+        }
+        .rp-card-head{display:flex;align-items:flex-start;gap:11px;margin-bottom:0;}
+        .rp-card-ico{
+          width:36px;height:36px;border-radius:8px;
+          background:transparent;border:0;
+          color:var(--cc,var(--primary));
+          display:flex;align-items:center;justify-content:center;
+          padding:0;flex-shrink:0;
+        }
+        .rp-card:hover .rp-card-ico,.rp-card.sel .rp-card-ico{transform:none;}
+        .rp-card-title{gap:6px;margin-bottom:1px;}
+        .rp-card-name{font-size:0.96rem;font-weight:600;letter-spacing:-0.01em;}
+        .rp-card-sub{font-size:0.7rem;color:var(--text-muted);line-height:1.35;}
+        .rp-badge{
+          display:inline-flex;align-items:center;
+          font-size:0.58rem;font-weight:600;
+          letter-spacing:0.06em;text-transform:uppercase;
+          padding:2px 6px;border-radius:4px;border:1px solid;
+          white-space:nowrap;
+        }
+        .rp-badge.eco{
+          background:var(--primary-soft);
+          border-color:color-mix(in srgb,var(--primary) 26%,transparent);
+          color:var(--primary);
+        }
+        .rp-badge.fast{
+          background:var(--bg-primary);
+          border-color:var(--border-color);
+          color:var(--text-secondary);
+        }
+        .rp-card-duration{
+          margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:1px;
+          flex-shrink:0;padding-left:8px;
+        }
+        .rp-card-duration strong{
+          font-family:'Newsreader',Georgia,serif;
+          font-size:1.28rem;font-weight:500;line-height:1;
+          letter-spacing:-0.03em;color:var(--text-primary);
+          font-variant-numeric:tabular-nums;white-space:nowrap;
+        }
+        .rp-card-duration em{
+          font-style:normal;font-size:0.58rem;font-weight:500;
+          color:var(--text-muted);white-space:nowrap;
+        }
+        .rp-card-duration span{font-size:0.62rem;color:var(--text-muted);font-weight:500;}
+        .rp-card-metrics{
+          display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+          margin-top:12px;padding-top:10px;
+          border-top:1px solid var(--border-color);
+        }
+        .rp-card-metrics > div{
+          display:flex;flex-direction:column;gap:2px;
+          padding-left:11px;border-left:1px solid var(--border-color);
+          min-width:0;
+        }
+        .rp-card-metrics > div:first-child{padding-left:0;border-left:0;}
+        .rp-card-metrics span{
+          font-size:0.56rem;font-weight:600;letter-spacing:0.08em;
+          text-transform:uppercase;color:var(--text-muted);
+        }
+        .rp-card-metrics strong{
+          font-size:0.8rem;font-weight:600;color:var(--text-primary);
+          font-variant-numeric:tabular-nums;white-space:nowrap;
+        }
+        .rp-card-detail{
+          margin-top:12px;padding-top:10px;
+          border-top:1px dashed var(--border-color);
+        }
+        .rp-card-detail-row{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:0.7rem;color:var(--text-muted);}
+        .rp-card-detail-row strong{color:var(--text-primary);font-weight:600;}
+        .rp-card-transit{
+          display:flex;align-items:center;gap:6px;
+          margin-top:8px;font-size:0.72rem;font-weight:500;
+          color:var(--cc,var(--primary));
+          line-height:1.4;
+        }
+        .rp-card-transit.muted{color:var(--text-muted);font-weight:400;}
+        .rp-card-transit svg{flex-shrink:0;}
+        .rp-card-actions{display:flex;gap:8px;margin-top:12px;}
+        .rp-go{
+          height:42px;border-radius:7px;border:none;
+          background:var(--primary);color:#fff;
+          font-size:0.8rem;font-weight:600;
+          box-shadow:none;
+        }
+        .rp-go:hover{background:var(--primary-hover);box-shadow:none;transform:none;}
+        .rp-dir-btn{
+          height:42px;border-radius:7px;
+          border:1px solid var(--border-color);
+          background:var(--bg-primary);color:var(--text-primary);
+          font-size:0.8rem;font-weight:500;
+        }
+        .rp-dir-btn:hover{
+          border-color:var(--primary);color:var(--primary);
+          background:var(--hover-bg);transform:none;
+        }
+        .rp-save{
+          width:42px;height:42px;border-radius:7px;
+          border:1px solid var(--border-color);
+          background:var(--bg-primary);color:var(--text-secondary);
+        }
+        .rp-save:hover{border-color:var(--primary);color:var(--primary);background:var(--hover-bg);}
+        .rp-save.ok{border-color:var(--primary);color:var(--primary);background:var(--primary-soft);}
+
+        /* Same-mode alternatives */
+        .rp-alt-row{
+          display:flex;gap:6px;overflow-x:auto;
+          padding:12px 16px 0;scrollbar-width:none;
+        }
+        .rp-alt-row::-webkit-scrollbar{display:none;}
+        .rp-alt-tab{
+          flex:0 0 auto;padding:5px 9px;border-radius:6px;
+          border:1px solid var(--border-color);background:transparent;
+          color:var(--text-secondary);font-family:inherit;
+          font-size:0.7rem;font-weight:500;cursor:pointer;
+          white-space:nowrap;
+        }
+        .rp-alt-tab:hover{color:var(--text-primary);border-color:var(--text-muted);}
+        .rp-alt-tab.on{background:var(--primary-soft);border-color:var(--primary);color:var(--primary);font-weight:600;}
+        .rp-alt-tab em{font-style:normal;color:var(--text-muted);font-weight:400;margin-left:4px;}
+
+        /* Directions */
+        .rp-dir{background:var(--bg-primary);}
+        .rp-dir-head{
+          padding:16px 16px 12px;
+          background:var(--bg-primary);
+          border-bottom:1px solid var(--border-color);
+        }
+        .rp-dir-top-bar{gap:10px;margin-bottom:12px;align-items:flex-start;}
+        .rp-dir-back-inline{
+          height:auto;padding:0;border:0;background:none;
+          border-radius:0;color:var(--text-secondary);
+          font-size:0.7rem;font-weight:500;gap:4px;
+        }
+        .rp-dir-back-inline:hover{background:none;border:0;color:var(--primary);}
+        .rp-dir-sum{gap:10px;align-items:flex-start;}
+        .rp-dir-mode-ico{
+          width:34px;height:34px;border-radius:7px;
+          background:var(--primary-soft);color:var(--cc,var(--primary));
+          border:1px solid color-mix(in srgb,var(--cc,var(--primary)) 18%,transparent);
+        }
+        .rp-dir-title{
+          font-family:'Newsreader',Georgia,serif;
+          font-size:1.06rem;font-weight:600;letter-spacing:-0.015em;
+          white-space:normal;line-height:1.25;
+        }
+        .rp-dir-meta{gap:0;margin-top:4px;font-size:0.7rem;color:var(--text-muted);}
+        .rp-dir-meta-pill{
+          background:transparent;border:0;border-radius:0;padding:0;
+          font-size:0.7rem;font-weight:500;color:var(--text-muted);
+        }
+        .rp-dir-meta-pill + .rp-dir-meta-pill::before{content:'·';margin:0 6px;color:var(--border-color);}
+        .rp-dir-meta-pill.eco{background:transparent;border:0;color:var(--primary);}
+        .rp-dir-btns{gap:8px;}
+        .rp-dir-note{
+          padding:10px 12px;
+          border:1px solid var(--border-color);border-radius:8px;
+          background:var(--bg-card);
+        }
+        .rp-dir-note-title{
+          font-size:0.58rem;font-weight:600;letter-spacing:0.1em;
+          text-transform:uppercase;color:var(--text-muted);
+        }
+        .rp-dir-note p{
+          margin:5px 0 0;font-size:0.72rem;line-height:1.5;
+          color:var(--text-secondary);
+        }
+        .rp-btn-go{
+          height:42px;border-radius:7px;background:var(--primary);
+          font-size:0.8rem;font-weight:600;box-shadow:none;
+        }
+        .rp-btn-go:hover{background:var(--primary-hover);box-shadow:none;transform:none;}
+        .rp-btn-stop{
+          height:42px;border-radius:7px;
+          background:transparent;border:1px solid color-mix(in srgb,var(--red,#B91C1C) 35%,transparent);
+          color:var(--red,#B91C1C);font-size:0.78rem;font-weight:600;
+        }
+        .rp-btn-stop:hover{background:color-mix(in srgb,var(--red,#B91C1C) 7%,transparent);}
+        .rp-nav-prog{margin-top:10px;gap:8px;}
+        .rp-npbar{height:3px;background:var(--border-color);border:0;border-radius:999px;}
+        .rp-npfill{background:var(--primary);border-radius:999px;}
+        .rp-nptxt{font-size:0.64rem;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+
+        .rp-steps{padding:4px 16px 24px;}
+        .rp-step{
+          gap:12px;padding:13px 4px;border-radius:0;
+          border-bottom:1px solid color-mix(in srgb,var(--border-color) 65%,transparent);
+          margin-bottom:0;
+        }
+        .rp-step:hover{background:transparent;}
+        .rp-step.on{background:transparent;box-shadow:none;}
+        .rp-step:not(:last-child)::after{display:none;}
+        .rp-step-ico{
+          width:30px;height:30px;border-radius:50%;
+          background:var(--bg-card);border:1px solid var(--border-color);
+          color:var(--text-secondary);
+        }
+        .rp-step.on .rp-step-ico{
+          background:var(--primary);border-color:var(--primary);
+          color:#fff;box-shadow:none;
+        }
+        .rp-step.on .rp-step-inst{color:var(--primary);}
+        .rp-step-body{padding-top:2px;}
+        .rp-step-inst{font-size:0.86rem;font-weight:500;line-height:1.45;}
+        .rp-step-road{display:block;font-size:0.68rem;color:var(--text-muted);margin-top:3px;font-weight:400;}
+        .rp-step-dist{font-size:0.67rem;color:var(--text-muted);margin-top:4px;gap:6px;}
+        .rp-step-dist-badge{
+          background:transparent;border:0;border-radius:0;padding:0;
+          font-size:0.67rem;font-weight:600;color:var(--text-secondary);
+        }
+        .rp-step-arrive{opacity:1;cursor:default;border-bottom:0;}
+        .rp-step-arrive:hover{background:transparent;}
+        .rp-step-arrive.on{background:transparent;}
+
+        /* Transit journey */
+        .rp-transit{padding:14px 16px 24px;overflow-y:auto;flex:1;}
+        .rp-transit-pending{
+          display:flex;align-items:center;gap:9px;
+          margin:14px 16px;padding:12px;
+          border:1px solid var(--border-color);border-radius:8px;
+          background:var(--bg-card);font-size:0.76rem;color:var(--text-secondary);
+        }
+        .rp-transit-pending-mark{
+          width:7px;height:7px;border-radius:50%;background:var(--primary);
+          animation:impactPulse 2.8s ease-in-out infinite;flex-shrink:0;
+        }
+        .rp-transit-summary{
+          display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+          border-top:1px solid var(--border-color);
+          border-bottom:1px solid var(--border-color);
+          padding:9px 0;margin-bottom:16px;
+        }
+        .rp-transit-summary-cell{padding-left:12px;border-left:1px solid var(--border-color);min-width:0;}
+        .rp-transit-summary-cell:first-child{padding-left:0;border-left:0;}
+        .rp-transit-summary-cell span{
+          display:block;font-size:0.56rem;font-weight:600;letter-spacing:0.08em;
+          text-transform:uppercase;color:var(--text-muted);
+        }
+        .rp-transit-summary-cell strong{
+          display:block;margin-top:3px;
+          font-family:'Newsreader',Georgia,serif;
+          font-size:1.08rem;font-weight:600;letter-spacing:-0.02em;
+          color:var(--text-primary);font-variant-numeric:tabular-nums;
+        }
+        .rp-tlegs{display:flex;flex-direction:column;}
+        .rp-tleg{display:flex;gap:11px;}
+        .rp-tleg-rail{width:26px;display:flex;flex-direction:column;align-items:center;flex-shrink:0;}
+        .rp-tleg-node{
+          width:26px;height:26px;border-radius:50%;
+          border:1px solid var(--border-color);background:var(--bg-card);
+          color:var(--text-secondary);display:flex;align-items:center;justify-content:center;
+          flex-shrink:0;
+        }
+        .rp-tleg-node.bus{background:var(--primary);border-color:var(--primary);color:#fff;}
+        .rp-tleg-node.end{border-radius:6px;}
+        .rp-tleg-line{flex:1;width:1px;background:var(--border-color);min-height:22px;}
+        .rp-tleg-body{flex:1;min-width:0;padding-bottom:20px;}
+        .rp-tleg-kicker{
+          font-size:0.58rem;font-weight:600;letter-spacing:0.1em;
+          text-transform:uppercase;color:var(--text-muted);
+        }
+        .rp-tleg-body h4{
+          margin:3px 0 2px;font-size:0.88rem;font-weight:600;
+          line-height:1.35;color:var(--text-primary);letter-spacing:-0.01em;
+        }
+        .rp-tleg-arrow{color:var(--text-muted);font-weight:400;margin:0 2px;}
+        .rp-tleg-meta{font-size:0.68rem;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+        .rp-tleg-body p{
+          margin:6px 0 0;font-size:0.75rem;line-height:1.5;
+          color:var(--text-secondary);
+        }
+        .rp-tleg-service{
+          display:flex;gap:16px;margin-top:9px;padding:8px 10px;
+          border:1px solid var(--border-color);border-radius:7px;
+          background:var(--bg-card);
+        }
+        .rp-tleg-service > div{display:flex;flex-direction:column;gap:1px;}
+        .rp-tleg-service span{
+          font-size:0.54rem;font-weight:600;letter-spacing:0.08em;
+          text-transform:uppercase;color:var(--text-muted);
+        }
+        .rp-tleg-service strong{
+          font-size:0.72rem;font-weight:600;color:var(--text-primary);
+          font-variant-numeric:tabular-nums;
+        }
+        .rp-tleg-service-note{
+          margin:8px 0 0;font-size:0.66rem;line-height:1.45;
+          color:var(--text-muted);
+        }
+        .rp-walk-list{
+          list-style:none;margin:9px 0 0;padding:8px 10px;
+          border:1px solid var(--border-color);border-radius:7px;
+          background:var(--bg-card);
+          display:flex;flex-direction:column;gap:6px;
+        }
+        .rp-walk-list li{
+          display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+          font-size:0.7rem;line-height:1.4;color:var(--text-secondary);
+        }
+        .rp-walk-list li em{
+          font-style:normal;color:var(--text-muted);
+          font-size:0.64rem;white-space:nowrap;font-variant-numeric:tabular-nums;
+        }
+        .rp-walk-note{
+          margin:9px 0 0;padding:8px 10px;
+          border:1px solid var(--border-color);border-radius:7px;
+          background:var(--bg-card);
+          font-size:0.7rem;line-height:1.5;color:var(--text-secondary);
+        }
+        .rp-transit-unavailable{
+          margin:0 0 14px;padding:16px;
+          border:1px solid var(--border-color);border-radius:10px;
+          background:var(--bg-card);
+        }
+        .rp-transit-unavailable-kicker{
+          font-size:0.58rem;font-weight:600;letter-spacing:0.1em;
+          text-transform:uppercase;color:var(--text-muted);
+        }
+        .rp-transit-unavailable h4{
+          margin:4px 0 6px;
+          font-family:'Newsreader',Georgia,serif;
+          font-size:1.12rem;font-weight:600;letter-spacing:-0.015em;
+          color:var(--text-primary);
+        }
+        .rp-transit-unavailable p{
+          margin:0;font-size:0.76rem;line-height:1.55;color:var(--text-secondary);
+        }
+        .rp-transit-facts{
+          display:flex;flex-direction:column;gap:5px;
+          margin-top:10px;padding-top:10px;
+          border-top:1px solid var(--border-color);
+          font-size:0.7rem;line-height:1.45;color:var(--text-secondary);
+        }
+        .rp-transit-facts strong{color:var(--text-primary);font-weight:600;}
+        .rp-transit-note{
+          margin:0;padding-top:11px;border-top:1px dashed var(--border-color);
+          font-size:0.66rem;line-height:1.55;color:var(--text-muted);
+        }
+
+        /* Weather */
+        .rp-wx{
+          margin:0 16px 14px;padding:10px 12px;
+          background:var(--bg-card);
+          border:1px solid var(--border-color);
+          border-radius:8px;color:var(--text-primary);
+        }
+        .rp-wx-temp{font-family:'Newsreader',Georgia,serif;font-weight:600;}
+
+        /* Empty */
+        .rp-empty{padding:44px 24px;gap:12px;color:var(--text-muted);}
+        .rp-empty-ico{opacity:1;display:flex;}
+        .rp-empty-title{
+          font-family:'Newsreader',Georgia,serif;
+          font-size:1.15rem;font-weight:600;color:var(--text-primary);
+        }
+        .rp-empty-sub{font-size:0.78rem;line-height:1.55;max-width:240px;}
+
+        /* Map controls */
+        .rp-map-area{background:#E7E3DA;}
+        .rp-map-ctrl{bottom:24px;right:16px;gap:5px;}
+        .rp-map-btn{
+          width:40px;height:40px;border-radius:7px;
+          border:1px solid var(--border-color);
+          background:var(--bg-card);color:var(--text-primary);
+          box-shadow:0 2px 6px rgba(28,40,31,0.10);
+          position:relative;
+        }
+        .rp-map-badge{
+          position:absolute;top:5px;right:5px;width:5px;height:5px;
+          border-radius:50%;background:var(--primary);
+        }
+        .rp-map-btn:hover{
+          transform:none;box-shadow:0 2px 8px rgba(28,40,31,0.14);
+          border-color:var(--primary);color:var(--primary);
+        }
+        .rp-map-btn:active{transform:none;}
+        .rp-map-btn.on{
+          background:var(--primary-soft);color:var(--primary);
+          border-color:var(--primary);
+        }
+        .rp-map-btn.night{background:var(--bg-card);color:var(--primary);border-color:var(--primary);}
+        .rp-map-group{
+          display:flex;flex-direction:column;gap:2px;
+          padding-top:5px;margin-top:2px;border-top:1px solid var(--border-color);
+        }
+        .rp-layer-panel{
+          position:absolute;right:calc(100% + 10px);bottom:0;
+          width:208px;padding:6px;
+          background:var(--bg-card);border:1px solid var(--border-color);
+          border-radius:10px;box-shadow:0 10px 28px rgba(28,40,31,0.16);
+          z-index:30;
+        }
+        .rp-layer-title{
+          padding:6px 9px 7px;font-size:0.58rem;font-weight:600;
+          letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);
+        }
+        .rp-layer-option{
+          display:flex;align-items:center;justify-content:space-between;
+          gap:10px;width:100%;padding:8px 9px;
+          border:0;border-radius:6px;background:none;
+          font-family:inherit;text-align:left;color:var(--text-primary);
+          font-size:0.76rem;font-weight:500;cursor:pointer;
+        }
+        .rp-layer-option:hover{background:var(--hover-bg);}
+        .rp-layer-option small{
+          display:block;font-size:0.62rem;font-weight:400;
+          color:var(--text-muted);margin-top:1px;
+        }
+        .rp-layer-switch{
+          position:relative;width:28px;height:16px;border-radius:999px;
+          background:var(--border-color);flex-shrink:0;transition:background 0.15s ease;
+        }
+        .rp-layer-switch::after{
+          content:'';position:absolute;top:2px;left:2px;
+          width:12px;height:12px;border-radius:50%;background:#fff;
+          transition:transform 0.15s ease;
+        }
+        .rp-layer-switch.on{background:var(--primary);}
+        .rp-layer-switch.on::after{transform:translateX(12px);}
+
+        /* Floating map chrome */
+        .rp-traffic-legend{
+          background:var(--bg-card);border:1px solid var(--border-color);
+          border-radius:8px;box-shadow:0 2px 8px rgba(28,40,31,0.08);
+          backdrop-filter:none;
+        }
+        .rp-traffic-legend-title{color:var(--text-muted);font-size:0.56rem;letter-spacing:0.1em;}
+        .rp-dest-banner{
+          background:var(--text-primary);border:0;border-radius:8px;
+          box-shadow:0 8px 24px rgba(0,0,0,0.18);backdrop-filter:none;
+          font-weight:500;
+        }
+        .rp-toast{border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,0.22);font-weight:500;}
+
+        /* Modal: flat, no gradient CTA */
+        .rp-overlay{backdrop-filter:none;background:rgba(17,23,20,0.52);}
+        .rp-modal{border-radius:14px;box-shadow:0 18px 50px rgba(17,23,20,0.24);}
+        .rp-modal-ok{
+          background:var(--primary);color:#fff;border-radius:7px;
+          box-shadow:none;font-weight:600;
+        }
+        .rp-modal-ok:hover:not(:disabled){background:var(--primary-hover);box-shadow:none;transform:none;}
+        .rp-modal-cancel{border-radius:7px;font-weight:500;}
+        .rp-mode-btn{border-radius:9px;border:1px solid var(--border-color);background:var(--bg-primary);}
+        .rp-mode-btn:hover{transform:none;box-shadow:none;background:var(--hover-bg);}
+        .rp-mode-btn.on{border-color:var(--mc);background:var(--bg-card);box-shadow:none;}
+
         @media(max-width:900px){
+          /* ── Mobile bottom-sheet pattern ──
+             Sidebar becomes a bottom-anchored sheet with 3 snap points:
+               peek: ~130px (search box + active route summary only)
+               half: ~50vh (route cards / search results)
+               full: ~92vh (directions step list)
+             Drag the handle to snap. Tap the handle to cycle.
+             Map fills the rest of the screen above the sheet. */
           .rp-shell{flex-direction:column;height:calc(100vh - 60px);width:100%;position:relative;overflow:hidden;}
-          .rp-sidebar{width:100%!important;min-width:unset;height:auto!important;max-height:56vh;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;border-right:none;border-bottom:1.5px solid var(--border-color);box-shadow:0 4px 16px rgba(0,0,0,0.06);flex-shrink:0;background:var(--bg-primary, #FBF9F4);}
-          .rp-sidebar.dir-mode{max-height:68vh;}
+          .rp-sidebar{
+            position:absolute; bottom:0; left:0; right:0;
+            width:100%!important; min-width:unset;
+            max-height:92vh; overflow-y:auto; overflow-x:hidden;
+            -webkit-overflow-scrolling:touch;
+            border-right:none; border-top:1.5px solid var(--border-color);
+            border-radius:24px 24px 0 0;
+            box-shadow:0 -8px 30px rgba(0,0,0,0.10);
+            flex-shrink:0; background:var(--bg-primary, #FBF9F4);
+            transition:transform 0.32s cubic-bezier(0.16,1,0.3,1), max-height 0.32s cubic-bezier(0.16,1,0.3,1);
+            z-index:30;
+            padding-bottom:env(safe-area-inset-bottom, 8px);
+          }
+          /* Snap heights */
+          .rp-sidebar.rp-sheet-peek{ max-height:130px; }
+          .rp-sidebar.rp-sheet-half{ max-height:50vh; }
+          .rp-sidebar.rp-sheet-full{ max-height:92vh; }
+          /* In peek mode, hide non-essential sections so the search box stays visible */
+          .rp-sidebar.rp-sheet-peek .rp-cards,
+          .rp-sidebar.rp-sheet-peek .rp-scroll > *:not(.rp-search),
+          .rp-sidebar.rp-sheet-peek .rp-departure-wrap,
+          .rp-sidebar.rp-sheet-peek .rp-dir-list,
+          .rp-sidebar.rp-sheet-peek .rp-mode-strip{ display:none; }
+          /* Hide desktop-only header chrome on mobile */
+          .rp-sidebar.dir-mode{ max-height:92vh; }
           .rp-logo{display:none;}
           .rp-header{display:none;}
           .rp-carbon{display:none;}
@@ -2747,10 +4000,9 @@ const fetchAqi = async (lat, lon) => {
           .rp-departure-wrap{display:none;}
           .rp-search{margin:6px 10px 6px;border-radius:16px;background:var(--bg-secondary, #FFFFFF);box-shadow:0 2px 10px rgba(0,0,0,0.04);}
           .rp-srow{min-height:40px;padding:0 10px;}
-          .rp-geo-wrap .mapboxgl-ctrl-geocoder--input{height:38px!important;font-size:13px!important;}
-          .rp-chips{padding:4px 10px 0;gap:5px;}
-          .rp-chip{padding:4px 8px;font-size:11.5px;}
-          .rp-cards{padding:6px 10px 12px;gap:6px;}
+          .rp-mode-strip{margin:0 10px;}
+          .rp-mode-tab{padding:8px 2px 7px;}
+          .rp-cards{padding:8px 10px 12px;gap:8px;}
           .rp-map-area{flex:1;min-height:0;height:100%;width:100%;position:relative;}
           .rp-map-ctrl{bottom:${isNavigating?'90px':'16px'};right:12px;gap:6px;z-index:20;}
           .rp-map-btn{width:38px;height:38px;border-radius:12px;}
@@ -2761,43 +4013,76 @@ const fetchAqi = async (lat, lon) => {
           .rp-step-ico{width:28px;height:28px;}
           .rp-step-inst{font-size:12px;}
           .rp-dir-title{font-size:12px;}
+
+          /* Bottom-sheet drag handle - visible only on mobile */
+          .rp-sheet-handle{
+            display:flex; align-items:center; justify-content:center;
+            padding:10px 0 6px; cursor:grab;
+            position:sticky; top:0; z-index:5;
+            background:var(--bg-primary, #FBF9F4);
+            border-radius:24px 24px 0 0;
+          }
+          .rp-sheet-handle:active{ cursor:grabbing; }
+          .rp-sheet-handle-bar{
+            width:40px; height:4px; border-radius:2px;
+            background:var(--border-color, #cbd5e1);
+            transition:background 0.15s ease;
+          }
+          .rp-sheet-handle:hover .rp-sheet-handle-bar{ background:var(--text-secondary, #5F7163); }
+        }
+        /* Hide the drag handle on desktop */
+        @media(min-width:901px){
+          .rp-sheet-handle{display:none;}
         }
       `}</style>
 
       <div className="rp-shell">
 
-        {/* ═══ SIDEBAR ═══ */}
+        {/* ═══ SIDEBAR ═══
+            On desktop: standard left sidebar (resizable).
+            On mobile: becomes a bottom-sheet with 3 snap points (peek/half/full)
+            controlled by sheetSnap state + touch drag on the handle. */}
         {!isNavigating && (
-          <aside className={`rp-sidebar ${panel === 'directions' ? 'dir-mode' : ''}`} style={{ width: sidebarWidth }}>
+          <aside
+            ref={sheetRef}
+            className={`rp-sidebar rp-sheet-${sheetSnap} ${panel === 'directions' ? 'dir-mode' : ''}`}
+            style={{ width: sidebarWidth }}
+          >
+
+          {/* Mobile bottom-sheet drag handle (hidden on desktop) */}
+          <div
+            className="rp-sheet-handle"
+            onTouchStart={onSheetTouchStart}
+            onTouchMove={onSheetTouchMove}
+            onTouchEnd={onSheetTouchEnd}
+            onClick={() => {
+              // Tap cycles to the next snap point
+              const order = ['peek', 'half', 'full'];
+              const idx = order.indexOf(sheetSnap);
+              setSheetSnap(order[(idx + 1) % order.length]);
+            }}
+            role="button"
+            aria-label={`Sheet at ${sheetSnap} - tap to expand`}
+          >
+            <div className="rp-sheet-handle-bar" />
+          </div>
 
           {/* Header */}
           <div className="rp-header">
             <div className="rp-hrow">
               <div className="rp-logo">
-                <span className="rp-logo-name" style={{ fontFamily: "'Newsreader', Georgia, serif", fontSize: '1.3rem', color: 'var(--text-primary, #1C281F)' }}>
-                  GreenRoute
+                <span className="rp-logo-eyebrow">GreenRoute</span>
+                <span className="rp-logo-name">
+                  Route planner
                 </span>
               </div>
-              {/* Controls with sleek SVG icons */}
-              <button className={`rp-hbtn ${traffic?'on':''}`} onClick={toggleTraffic} title="Toggle traffic (T)">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-                  <line x1="4" y1="22" x2="4" y2="15" />
-                </svg>
-              </button>
-              <button className={`rp-hbtn ${voiceOn?'on':''}`} onClick={()=>setVoiceOn(v=>!v)} title="Toggle voice (V)">
+              <button className={`rp-hbtn ${voiceOn?'on':''}`} onClick={()=>setVoiceOn(v=>!v)} title="Toggle voice guidance (V)" aria-pressed={voiceOn}>
                 {voiceOn
                   ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
                   : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
                 }
               </button>
-              <button className={`rp-hbtn ${nightMode?'night':''}`} onClick={toggleNightMode} title="Toggle night mode">
-                {nightMode
-                  ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-                  : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                }
-              </button>
-              <button className="rp-hbtn" onClick={()=>setShowReport(true)} title="Eco report">
+              <button className="rp-hbtn" onClick={()=>setShowReport(true)} title="Weekly eco report">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>
                 </svg>
@@ -2817,30 +4102,19 @@ const fetchAqi = async (lat, lon) => {
               <div className="rp-cbar-wrap"><div className="rp-cbar" style={{transform:`scaleX(${(carbon.pct || 0) / 100})`}}/></div>
             </div>
 
-            {/* Segmented Pill Control Switcher */}
             {!routes.length && (
-              <div style={{ display: 'flex', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: 14, padding: 3, margin: '10px 14px 2px' }}>
+              <div className="rp-tabs" role="tablist" aria-label="Planner views">
                 {[
-                  { id: 'search', label: 'Route Engine' },
+                  { id: 'search', label: 'Plan' },
                   { id: 'recent', label: 'Recent' },
                 ].map(t => (
                   <button
                     key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={sidebarTab === t.id}
+                    className={`rp-tab ${sidebarTab === t.id ? 'active' : ''}`}
                     onClick={() => setSidebarTab(t.id)}
-                    style={{
-                      flex: 1,
-                      padding: '6px 10px',
-                      borderRadius: 10,
-                      border: 'none',
-                      fontSize: '0.8rem',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      background: sidebarTab === t.id ? 'var(--bg-secondary, #fff)' : 'transparent',
-                      color: sidebarTab === t.id ? 'var(--primary, #4A7C59)' : 'var(--text-secondary, #64748b)',
-                      boxShadow: sidebarTab === t.id ? '0 2px 8px rgba(0,0,0,0.06)' : 'none',
-                      transition: 'all 0.15s ease',
-                      fontFamily: 'inherit'
-                    }}
                   >
                     {t.label}
                   </button>
@@ -2851,36 +4125,34 @@ const fetchAqi = async (lat, lon) => {
 
           {/* Active Search Summary Pill vs Tab Content */}
           {searchCollapsed && routes.length > 0 ? (
-            <div style={{ padding: '0 14px 6px', flexShrink: 0 }}>
+            <div style={{ padding: '12px 16px 4px', flexShrink: 0 }}>
               <div style={{
-                background: 'var(--bg-secondary)',
-                border: '1.5px solid var(--border-color)',
-                borderRadius: 16,
-                padding: '10px 14px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 10,
-                boxShadow: 'var(--shadow-xs)'
+                gap: 12,
+                paddingBottom: 10,
+                borderBottom: '1px solid var(--border-color)',
               }}>
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                    Active Route Query
+                  <div style={{ fontSize: '0.58rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+                    Route query
                   </div>
-                  <div style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div style={{ fontFamily: "'Newsreader', Georgia, serif", fontSize: '0.98rem', fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
                     {origin?.name?.split(',')[0] || 'Start'} → {destination?.name?.split(',')[0] || 'Destination'}
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSearchCollapsed(false)}
                   style={{
-                    padding: '6px 12px',
-                    borderRadius: 10,
-                    border: '1.5px solid var(--border-color)',
-                    background: 'var(--bg-primary)',
-                    color: 'var(--text-primary)',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
+                    padding: '6px 11px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-color)',
+                    background: 'transparent',
+                    color: 'var(--text-secondary)',
+                    fontSize: '0.7rem',
+                    fontWeight: 500,
                     cursor: 'pointer',
                     fontFamily: 'inherit'
                   }}
@@ -2899,138 +4171,88 @@ const fetchAqi = async (lat, lon) => {
                   </div>
 
                   <div style={{padding:'0 0 4px',flexShrink:0}}>
+                    {/* ── One-box search ──
+                        Replaces the old 2-MapboxGeocoder setup that poked the DOM
+                        directly. Now a single React-controlled input handles both
+                        origin and destination, with Home/Work/Recent shortcuts. */}
                     <div className="rp-search">
-                      {/* Section Title */}
-                      <div style={{ padding: '12px 14px 6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span style={{ fontFamily: "'Newsreader', Georgia, serif", fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                          Plan Your Route
-                        </span>
+                      <div className="rp-search-head">
+                        <span className="rp-search-title">Where to?</span>
+                        <span className="rp-search-kicker">Compare modes</span>
                       </div>
 
-                      {/* Origin input */}
-                      <div className="rp-srow">
-                        <div className="rp-sdot" style={{ background: '#4A7C59', boxShadow: '0 0 0 3px rgba(74, 124, 89, 0.2)' }}/>
-                        <div className="rp-geo-wrap" id="geocoder-origin"/>
-                        <button
-                          className="rp-gps-btn"
-                          onClick={handleGpsClick}
-                          title="Use current location"
-                          type="button"
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                            <circle cx="12" cy="12" r="10"/>
-                            <circle cx="12" cy="12" r="3"/>
-                            <line x1="12" y1="1" x2="12" y2="3"/>
-                            <line x1="12" y1="21" x2="12" y2="23"/>
-                            <line x1="1" y1="12" x2="3" y2="12"/>
-                            <line x1="21" y1="12" x2="23" y2="12"/>
-                          </svg>
-                        </button>
-                        <div className="rp-connector"/>
+                      {/* The new single SearchBox */}
+                      <div style={{ padding: '4px 12px 12px' }}>
+                        <SearchBox
+                          origin={origin}
+                          setOrigin={(p) => {
+                            setOrigin(p);
+                            if (p) placePin('origin', p.coordinates);
+                          }}
+                          destination={destination}
+                          setDestination={(p) => {
+                            setDestination(p);
+                            if (p) placePin('dest', p.coordinates);
+                          }}
+                          onPlacePin={(type, coords) => {
+                            if (!coords) {
+                              // clear
+                              const ref = type === 'origin' ? originMarker : destMarker;
+                              if (ref.current) { ref.current.remove(); ref.current = null; }
+                            } else {
+                              placePin(type, coords);
+                            }
+                          }}
+                          onRouteReady={(place) => {
+                            // Auto-trigger route planning when destination is set.
+                            // Pass the place explicitly so the callback doesn't
+                            // read a stale destination from the previous render.
+                            setTimeout(() => planRoute(place), 50);
+                          }}
+                          onSwap={() => swap()}
+                          mapCenter={map.current ? map.current.getCenter() : { lng: 77.209, lat: 28.6139 }}
+                          getMapCenter={() => (map.current ? map.current.getCenter() : null)}
+                          onUseCurrentLocation={handleGpsClick}
+                        />
                       </div>
 
-                      {/* Destination input */}
-                      <div className="rp-srow">
-                        <div className="rp-sdot" style={{ background: '#A16207', boxShadow: '0 0 0 3px rgba(161, 98, 7, 0.2)' }}/>
-                        <div className="rp-geo-wrap" id="geocoder-dest"/>
-                      </div>
-
-                      {/* Mode Selector with Cool Modern Vector SVGs */}
-                      <div style={{ display: 'flex', gap: 6, padding: '10px 14px 4px', overflowX: 'auto' }}>
-                        {[
-                          {
-                            id: 'walking',
-                            label: 'Walk',
-                            icon: (
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                                <circle cx="12" cy="4" r="2"/>
-                                <path d="m15 7-3 4-2-2-4 3"/>
-                                <path d="m6 16 3-2 3 5 4-3"/>
-                              </svg>
-                            )
-                          },
-                          {
-                            id: 'cycling',
-                            label: 'Bike',
-                            icon: (
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                                <circle cx="18.5" cy="17.5" r="3.5"/>
-                                <circle cx="5.5" cy="17.5" r="3.5"/>
-                                <circle cx="15" cy="5" r="1"/>
-                                <path d="M12 17.5V14l-3-3 4-3 2 3h2"/>
-                              </svg>
-                            )
-                          },
-                          {
-                            id: 'driving',
-                            label: 'Drive',
-                            icon: (
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3C13 6.8 11.8 6 10.5 6H8.2C7.5 6 7 6.5 7 7.2v3.3C7 11.2 7.5 11.7 8.2 11.7h1.6c.7 0 1.2-.5 1.2-1.2V9M2 17h10c1.1 0 2-.9 2-2V9"/>
-                                <circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>
-                              </svg>
-                            )
-                          },
-                          {
-                            id: 'transit',
-                            label: 'Transit',
-                            icon: (
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                                <rect x="4" y="3" width="16" height="16" rx="2" ry="2"/>
-                                <path d="M6 6h12v4H6ZM6 14h2v2H6ZM16 14h2v2h-2ZM8 19v2M16 19v2"/>
-                              </svg>
-                            )
-                          },
-                        ].map(m => {
-                          const isSelected = modes.includes(m.id);
+                      {/* Mode selector - multi-select, one required */}
+                      <div className="rp-modes" role="group" aria-label="Travel modes">
+                        {PLANNING_MODES.map((modeId) => {
+                          const mode = MODE_META[modeId];
+                          const isSelected = modes.includes(modeId);
                           return (
                             <button
-                              key={m.id}
+                              key={modeId}
                               type="button"
+                              aria-pressed={isSelected}
                               onClick={() => {
                                 setModes(prev => {
-                                  if (prev.includes(m.id)) {
+                                  if (prev.includes(modeId)) {
                                     if (prev.length === 1) return prev;
-                                    return prev.filter(x => x !== m.id);
+                                    return prev.filter(x => x !== modeId);
                                   } else {
-                                    return [...prev, m.id];
+                                    return [...prev, modeId];
                                   }
                                 });
                               }}
-                              style={{
-                                flex: 1,
-                                minWidth: 64,
-                                height: 36,
-                                borderRadius: 9999,
-                                border: 'none',
-                                background: isSelected ? 'var(--primary, #4A7C59)' : 'var(--bg-input, #F3EFE8)',
-                                color: isSelected ? '#FFFFFF' : 'var(--text-secondary, #5F7163)',
-                                fontSize: '0.82rem',
-                                fontWeight: 700,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: 6,
-                                cursor: 'pointer',
-                                transition: 'all 0.18s ease',
-                                boxShadow: isSelected ? '0 2px 8px var(--primary-glow)' : 'none'
-                              }}
+                              className={`rp-mode ${isSelected ? 'on' : ''}`}
                             >
-                              <span style={{ display: 'flex', alignItems: 'center' }}>{m.icon}</span>
-                              <span>{m.label}</span>
+                              {mode.icon}
+                              <span>{mode.label}</span>
                             </button>
                           );
                         })}
                       </div>
 
                       <div className="rp-sfoot">
-                        <button className="rp-swap" onClick={swap} disabled={!origin&&!destination} title="Swap Locations">
+                        <button className="rp-swap" onClick={swap} disabled={!origin&&!destination} title="Swap origin and destination" aria-label="Swap origin and destination">
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                             <path d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4" />
                           </svg>
                         </button>
                         {(origin||destination)&&(
-                          <button className="rp-clear" onClick={clearAll} title="Clear Inputs">
+                          <button className="rp-clear" onClick={clearAll} title="Clear origin and destination" aria-label="Clear origin and destination">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
                             </svg>
@@ -3046,18 +4268,14 @@ const fetchAqi = async (lat, lon) => {
                             }
                           }}
                           disabled={loading}
-                          style={{
-                            background: 'var(--primary, #4A7C59)',
-                            boxShadow: '0 4px 14px var(--primary-glow)'
-                          }}
                         >
                           {loading
-                            ? <><span className="rp-spin"/>Calculating...</>
+                            ? <><span className="rp-spin"/>Calculating…</>
                             : <>
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                                   <polygon points="3 11 22 2 13 21 11 13 3 11"/>
                                 </svg>
-                                Find Eco Route
+                                Find routes
                               </>
                           }
                         </button>
@@ -3080,230 +4298,258 @@ const fetchAqi = async (lat, lon) => {
           {/* Scroll content */}
           <div className="rp-scroll">
 
-            {/* Route chips */}
-            {routes.length>0&&(
-              <div className="rp-chips">
-                {Object.entries(MODE_META).map(([id,m])=>{
-                  const r=routes.find(x=>x.mode===id); if(!r) return null;
-                  const sel=selectedRoute?.mode===id;
-                  return (
-                    <button key={id} className={`rp-chip ${sel?'on':''}`} style={{'--cc':m.color}} onClick={()=>r&&selectRoute(r)}>
-                      {m.label}
-                      <span style={{opacity:.65}}> · {r.duration}m</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {/* Mode strip + full-width route options for the active mode */}
+            {panel!=='directions'&&(routes.length>0||(panel==='routes'&&modes.includes('transit')))&&(()=>{
+              const modeOrder=PLANNING_MODES;
+              const available=modeOrder.filter((mode)=>modes.includes(mode));
+              const activeMode=available.includes(activeModeView)
+                ? activeModeView
+                : available.includes(selectedRoute?.mode) ? selectedRoute.mode : available[0];
+              const seenTransitPairs=new Set();
+              const modeRoutes=routes
+                .filter((r)=>r.mode===activeMode)
+                .filter((r)=>{
+                  /* Two transit alternatives with the same board/alight pair
+                     are the same journey on paper. Show one, not duplicates. */
+                  if(r.mode!=='transit') return true;
+                  const key=`${r.transit?.board?.name||''}|${r.transit?.alight?.name||''}|${r.transit?.available===false?'x':''}`;
+                  if(seenTransitPairs.has(key)) return false;
+                  seenTransitPairs.add(key);
+                  return true;
+                })
+                .slice()
+                .sort((a,b)=>(Number(a.duration)||0)-(Number(b.duration)||0));
+              const bestDuration=modeRoutes.length?Math.min(...modeRoutes.map((r)=>Number(r.duration)||0)):Infinity;
+              const bestCo2=modeRoutes.length?Math.max(...modeRoutes.map((r)=>parseFloat(r.co2Saved)||0)):-Infinity;
 
-            {/* ── Alternative routes carousel (same-mode alternatives) ──
-                Google Maps shows 2-3 route options side-by-side so the user
-                can pick by ETA/distance/eco. The backend already returns up to
-                2 alts per mode (api.js /route) — we were just never rendering
-                them. Now each same-mode alt gets a horizontal card with a delta
-                vs the currently selected route. */}
-            {routes.length > 0 && selectedRoute && (() => {
-              const sameModeAlts = routes.filter(r => r.mode === selectedRoute.mode);
-              if (sameModeAlts.length <= 1) return null;
               return (
-                <div style={{
-                  display: 'flex', gap: 8, overflowX: 'auto', padding: '4px 2px 8px',
-                  marginBottom: 10, scrollSnapType: 'x mandatory',
-                }}>
-                  {sameModeAlts.map((r, i) => {
-                    const isSel = r.id === selectedRoute.id;
-                    const deltaMin = r.duration - selectedRoute.duration;
-                    const deltaKm = (Number(r.distance) - Number(selectedRoute.distance)).toFixed(1);
-                    return (
-                      <button
-                        key={r.id || i}
-                        onClick={() => selectRoute(r)}
-                        style={{
-                          flex: '0 0 auto', minWidth: 130, padding: '10px 12px',
-                          borderRadius: 12, cursor: 'pointer',
-                          border: isSel ? '2px solid var(--primary, #4A7C59)' : '1.5px solid var(--border-color, #e2e8f0)',
-                          background: isSel ? 'rgba(74,124,89,0.08)' : 'var(--bg-secondary, #fff)',
-                          textAlign: 'left', fontFamily: 'inherit',
-                          transition: 'all 0.15s ease',
-                          scrollSnapAlign: 'start',
-                        }}
-                      >
-                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted, #94a3b8)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                          {i === 0 ? 'Route 1' : `Alt ${i}`}
-                        </div>
-                        <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
-                          {r.duration}m
-                          {!isSel && deltaMin !== 0 && (
-                            <span style={{
-                              fontSize: '0.72rem', fontWeight: 700, marginLeft: 6,
-                              color: deltaMin < 0 ? '#16a34a' : '#dc2626',
-                            }}>
-                              {deltaMin > 0 ? '+' : ''}{deltaMin}m
-                            </span>
+                <>
+                  <div className="rp-mode-strip" role="tablist" aria-label="Travel mode">
+                    {available.map((mode)=>{
+                      const meta=MODE_META[mode];
+                      const options=routes.filter((r)=>r.mode===mode);
+                      const best=options.reduce((a,b)=>(Number(a.duration)||0)<=(Number(b.duration)||0)?a:b,options[0]);
+                      const active=mode===activeMode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`rp-mode-tab ${active?'on':''}`}
+                          style={{'--cc':meta.color}}
+                          onClick={()=>{
+                            if(best) {
+                              selectRoute(best);
+                            } else {
+                              setActiveModeView(mode);
+                              setSelectedRoute(null);
+                              setActiveStep(null);
+                              setIsNavigating(false);
+                              cancelAnim();
+                              if(travMarker.current){travMarker.current.remove();travMarker.current=null;}
+                              clearRouteLayer();
+                            }
+                          }}
+                        >
+                          <span className="rp-mode-tab-ico">{meta.icon}</span>
+                          <span className="rp-mode-tab-label">{meta.label}</span>
+                          <span className="rp-mode-tab-time">{best?formatMinutes(best.duration):'—'}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {modeRoutes.length===0 ? (
+                    <div className="rp-empty" role="status">
+                      <div className="rp-empty-ico" style={{color:MODE_META[activeMode]?.color}}>{MODE_META[activeMode]?.icon}</div>
+                      <div className="rp-empty-title">{activeMode==='transit'?'No verified bus route':'No route found for this mode'}</div>
+                      <div className="rp-empty-sub">
+                        {activeMode==='transit'
+                          ? "We couldn't confirm a bus line and schedule for this trip, so there are no bus directions to show. We won't label a road route as a bus journey."
+                          : `No ${MODE_META[activeMode]?.label?.toLowerCase()||'matching'} route was returned for this trip.`}
+                      </div>
+                    </div>
+                  ) : <div className="rp-cards">
+                    {modeRoutes.map((route,i)=>{
+                      const m=MODE_META[route.mode]||{};
+                      const sel=selectedRoute?.id===route.id;
+                      const co2=parseFloat(route.co2Saved)||0;
+                      const duration=Number(route.duration)||0;
+                      const isPrimary=i===0;
+                      const fastest=duration===bestDuration;
+                      const greenest=co2>0&&co2===bestCo2;
+                      const deltaMin=Math.max(0,duration-bestDuration);
+                      const via=route.mode==='transit'
+                        ? null
+                        : (route.steps||[])
+                            .filter((s)=>s.road&&!/^\d/.test(s.road)&&s.road.length<=44&&!/\b(parking|platform|forecourt)\b/i.test(s.road))
+                            .slice()
+                            .sort((a,b)=>(Number(b.distance)||0)-(Number(a.distance)||0))[0]?.road;
+                      const thirdMetric = route.mode==='transit'
+                        ? { label:'Fare', value: route.transit?.available?`₹${route.transit.fare}`:'-' }
+                        : route.mode==='driving'
+                          ? { label:'Est. fuel', value: route.cost>0?`₹${route.cost}`:'-' }
+                          : { label:'Energy', value: route.calories>0?`${route.calories} kcal`:'-' };
+                      const openDirections=(e)=>{
+                        e?.stopPropagation();
+                        setSelectedRoute(route);
+                        setPanel('directions');
+                        setIsNavigating(false);
+                        /* Focus the map on this mode: other modes' corridors
+                           clutter the journey view. */
+                        displayAllRoutes(routes.filter((r)=>r.mode===route.mode),route);
+                      };
+
+                      return (
+                        <div
+                          key={route.id||i}
+                          className={`rp-card ${sel?'sel':''}`}
+                          style={{'--cc': m.color}}
+                          onClick={()=>selectRoute(route)}
+                          role="button"
+                          tabIndex={0}
+                          aria-pressed={sel}
+                          onKeyDown={(e)=>{
+                            if(e.target!==e.currentTarget) return;
+                            if(e.key==='Enter'||e.key===' '){
+                              e.preventDefault();
+                              selectRoute(route);
+                            }
+                          }}
+                        >
+                          {/* Header: route rank, mode, street, duration */}
+                          <div className="rp-card-head">
+                            <div className="rp-card-ico" style={{color:m.color}}>{m.icon}</div>
+                            <div style={{flex:1,minWidth:0}}>
+                              <div className="rp-card-title">
+                                <span className="rp-card-name">{isPrimary?'Recommended':'Alternative'}</span>
+                                {isPrimary&&fastest&&<span className="rp-badge fast">Fastest</span>}
+                                {!isPrimary&&fastest&&<span className="rp-badge fast">Same ETA</span>}
+                                {greenest&&!fastest&&<span className="rp-badge eco">Lowest CO₂</span>}
+                              </div>
+                              <div className="rp-card-sub">
+                                {m.label}
+                                {via?` · via ${via}`:''}
+                                {route.estimatedArrival?` · arrives ${route.estimatedArrival}`:''}
+                              </div>
+                            </div>
+                            <div className="rp-card-duration">
+                              <strong>{formatMinutes(duration)}</strong>
+                              {deltaMin>0&&<em>{formatMinutes(deltaMin)} slower</em>}
+                            </div>
+                          </div>
+
+                          {/* Three-column ledger */}
+                          <div className="rp-card-metrics">
+                            <div>
+                              <span>Distance</span>
+                              <strong>{formatKm(route.distance)}</strong>
+                            </div>
+                            <div>
+                              <span>CO₂ avoided</span>
+                              <strong>{co2>0?`+${co2.toFixed(2)} kg`:'-'}</strong>
+                            </div>
+                            <div>
+                              <span>{thirdMetric.label}</span>
+                              <strong>{thirdMetric.value}</strong>
+                            </div>
+                          </div>
+
+                          {/* Transit service summary, visible before selection */}
+                          {route.mode==='transit'&&(
+                            <div className={`rp-card-transit ${route.transit&&!route.transit.available?'muted':''}`}>
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="4" y="3" width="16" height="16" rx="2"/><path d="M6 6h12v4H6ZM6 14h2v2H6ZM16 14h2v2h-2M8 19v2M16 19v2"/>
+                              </svg>
+                              <span>
+                                {!route.transit
+                                  ? 'Finding mapped stops and walking directions…'
+                                  : route.transit.available
+                                    ? `${route.transit.board.name} → ${route.transit.alight.name} · ${route.transit.rideMin} min ride`
+                                    : 'No mapped stop data for this trip · road-based time only'}
+                              </span>
+                            </div>
+                          )}
+
+                          {sel && (
+                            <div className="rp-card-detail">
+                              <div className="rp-card-detail-row">
+                                {co2>0 && (
+                                  <span><strong>{(co2*365/21.7).toFixed(1)}</strong> tree-days offset</span>
+                                )}
+                                {route.calories>0 && route.mode!=='driving' && (
+                                  <span><strong>{route.calories}</strong> kcal burned</span>
+                                )}
+                                {route.mode==='transit' && route.transit?.available && (
+                                  <span>Departs <strong>{route.transit.departAt}</strong> · {route.transit.headway.toLowerCase()} · ₹{route.transit.fare}</span>
+                                )}
+                                {route.mode==='transit' && route.transit && !route.transit.available && (
+                                  <span>Stop-level guidance is unavailable for this trip.</span>
+                                )}
+                                {route.mode==='driving' && (
+                                  <span>Fuel cost is an estimate at current pump prices</span>
+                                )}
+                              </div>
+
+                              <div className="rp-card-actions">
+                                {route.mode==='transit' ? (
+                                  <button className="rp-go" style={{flex:2}} onClick={openDirections}>
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                      <rect x="4" y="3" width="16" height="16" rx="2"/><path d="M6 6h12v4H6ZM6 14h2v2H6M16 14h2v2h-2M8 19v2M16 19v2"/>
+                                    </svg>
+                                    View journey
+                                  </button>
+                                ) : (
+                                  <button
+                                    className="rp-go"
+                                    style={{flex:2}}
+                                    onClick={e=>{
+                                      e.stopPropagation();
+                                      startNav(route, true);
+                                    }}
+                                  >
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                      <polygon points="3 11 22 2 13 21 11 13 3 11"/>
+                                    </svg>
+                                    Start
+                                  </button>
+                                )}
+                                {route.mode!=='transit'&&(
+                                  <button
+                                    className="rp-dir-btn"
+                                    style={{flex:1}}
+                                    onClick={openDirections}
+                                  >
+                                    Steps
+                                  </button>
+                                )}
+                                <button
+                                  className={`rp-save ${saveMsg.includes('Saved')?'ok':''}`}
+                                  onClick={e=>{e.stopPropagation();bookmarkDestination();}}
+                                  title="Save destination to Places"
+                                  aria-label="Save destination to Places"
+                                >
+                                  {saveMsg.includes('Saved')
+                                    ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+                                    : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+                                  }
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Elevation profile (selected route, walking/cycling) */}
+                          {sel&&elevData.length>0&&(route.mode==='walking'||route.mode==='cycling')&&(
+                            <ElevationProfile data={elevData} color={m.color}/>
                           )}
                         </div>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                          {Number(r.distance).toFixed(1)} km
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>}
+                </>
               );
             })()}
-
-            {/* Route cards */}
-            {panel!=='directions'&&routes.length>0&&(
-              <div className="rp-cards">
-                {/* CO2 comparison chart */}
-                <Co2Chart routes={routes} selectedMode={selectedRoute?.mode}/>
-
-                {routes.map((route,i)=>{
-                  const m=MODE_META[route.mode]||{};
-                  const sel=selectedRoute?.mode===route.mode;
-                  const score=getEcoScore(route);
-                  const eq=getCarbonEquivalent(parseFloat(route.co2Saved)||0);
-                  const isGreenest = routes.reduce((min, cur) => parseFloat(cur.co2Saved) > parseFloat(min.co2Saved) ? cur : min, routes[0])?.mode === route.mode;
-
-                  return (
-                    <div 
-                      key={route.id||i} 
-                      className={`rp-card ${sel?'sel':''}`} 
-                      style={{
-                        '--cc': m.color,
-                        background: sel ? 'var(--bg-secondary, #ffffff)' : 'var(--bg-primary, #f8fafc)',
-                        border: sel ? `2px solid ${m.color}` : '1.5px solid var(--border-color)',
-                        borderRadius: 20,
-                        padding: '16px 18px',
-                        boxShadow: sel ? `0 10px 30px color-mix(in srgb, ${m.color} 20%, transparent)` : '0 2px 10px rgba(0,0,0,0.03)',
-                        transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
-                      }} 
-                      onClick={()=>selectRoute(route)}
-                    >
-                      {/* Route card header */}
-                      <div className="rp-card-head" style={{ marginBottom: 12 }}>
-                        <div className="rp-card-ico" style={{ width: 48, height: 48, borderRadius: 14, background: `color-mix(in srgb, ${m.color} 15%, var(--bg-secondary, #fff))`, border: `1.5px solid color-mix(in srgb, ${m.color} 30%, transparent)`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          <span style={{ fontSize: '1.6rem' }}>{m.icon}</span>
-                        </div>
-                        
-                        <div className="rp-card-info" style={{ flex: 1, minWidth: 0, paddingLeft: 4 }}>
-                          <div className="rp-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span className="rp-card-name" style={{ fontSize: '1.05rem', fontWeight: 800 }}>{m.label}</span>
-                            {isGreenest && (
-                              <span style={{ background: 'rgba(16,185,129,0.12)', color: 'var(--primary, #059669)', border: '1px solid rgba(16,185,129,0.25)', borderRadius: 20, padding: '2px 9px', fontSize: '0.72rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                                Best Eco Choice
-                              </span>
-                            )}
-                            {i===0 && !isGreenest && (
-                              <span style={{ background: 'rgba(14,165,233,0.12)', color: '#0ea5e9', border: '1px solid rgba(14,165,233,0.25)', borderRadius: 20, padding: '2px 9px', fontSize: '0.72rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
-                                Fastest
-                              </span>
-                            )}
-                          </div>
-                          
-                          <div className="rp-card-eta" style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)', marginTop: 2 }}>
-                            Arrives by <strong style={{ color: 'var(--text-primary)' }}>{route.estimatedArrival}</strong>
-                          </div>
-                        </div>
-
-                        {/* Eco score ring */}
-                        <EcoRing score={score}/>
-                      </div>
-
-                      {/* Main glanceable metrics bar */}
-                      <div className="rp-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, padding: '12px 14px', background: 'var(--bg-primary)', borderRadius: 14, border: '1px solid var(--border-color)' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Duration</span>
-                          <span style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--text-primary)' }}>
-                            {route.duration} <span style={{ fontSize: '0.75rem', fontWeight: 600 }}>min</span>
-                          </span>
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Distance</span>
-                          <span style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--text-primary)' }}>
-                            {route.distance} <span style={{ fontSize: '0.75rem', fontWeight: 600 }}>km</span>
-                          </span>
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#10b981', textTransform: 'uppercase', letterSpacing: '0.05em' }}>CO₂ Saved</span>
-                          <span style={{ fontSize: '1.1rem', fontWeight: 900, color: '#10b981' }}>
-                            +{route.co2Saved} <span style={{ fontSize: '0.75rem', fontWeight: 700 }}>kg</span>
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Extra metrics: Calories, Fuel Savings, Trees */}
-                      {sel && (
-                        <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          {parseFloat(route.co2Saved) > 0 && (
-                            <div style={{ background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.2)', borderRadius: 10, padding: '4px 10px', fontSize: '0.78rem', fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: 5 }}>
-                              🌳 {eq.trees} tree-days offset
-                            </div>
-                          )}
-                          {route.calories > 0 && (
-                            <div style={{ background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.2)', borderRadius: 10, padding: '4px 10px', fontSize: '0.78rem', fontWeight: 700, color: '#ea580c', display: 'flex', alignItems: 'center', gap: 5 }}>
-                              🔥 {route.calories} kcal burned
-                            </div>
-                          )}
-                          {route.cost > 0 && (
-                            <div style={{ background: 'rgba(14,165,233,0.08)', border: '1px solid rgba(14,165,233,0.2)', borderRadius: 10, padding: '4px 10px', fontSize: '0.78rem', fontWeight: 700, color: '#0284c7', display: 'flex', alignItems: 'center', gap: 5 }}>
-                              💰 Est. ₹{route.cost} fuel
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Elevation profile (selected route, walking/cycling) */}
-                      {sel&&elevData.length>0&&(route.mode==='walking'||route.mode==='cycling')&&(
-                        <ElevationProfile data={elevData} color={m.color}/>
-                      )}
-
-                      {/* CTA Buttons */}
-                      {sel&&(
-                        <div className="rp-ctas" style={{ marginTop: 14, display: 'flex', gap: 8 }}>
-                          <button className="rp-go" style={{ '--cc': m.color, height: 46, borderRadius: 14, fontSize: '0.88rem', fontWeight: 800, whiteSpace: 'nowrap', flex: 2 }}
-                            onClick={e=>{
-                              e.stopPropagation();
-                              startNav(route, true);
-                            }}>
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                              <polygon points="3 11 22 2 13 21 11 13 3 11"/>
-                            </svg>
-                            Start Navigation
-                          </button>
-                          <button className="rp-dir-btn" style={{ height: 46, borderRadius: 14, fontSize: '0.88rem' }}
-                            onClick={e=>{
-                              e.stopPropagation();
-                              setSelectedRoute(route);
-                              setPanel('directions');
-                              setIsNavigating(false);
-                            }}>
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                              <line x1="8" y1="6" x2="21" y2="6"/>
-                              <line x1="8" y1="12" x2="21" y2="12"/>
-                              <line x1="8" y1="18" x2="21" y2="18"/>
-                              <line x1="3" y1="6" x2="3.01" y2="6"/>
-                              <line x1="3" y1="12" x2="3.01" y2="12"/>
-                              <line x1="3" y1="18" x2="3.01" y2="18"/>
-                            </svg>
-                            Steps
-                          </button>
-                          <button className={`rp-save ${saveMsg.includes('Saved')?'ok':''}`} style={{ width: 46, height: 46, borderRadius: 14 }}
-                            onClick={e=>{e.stopPropagation();bookmarkDestination();}} title="Save to Places">
-                            {saveMsg.includes('Saved')
-                              ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
-                              : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-                            }
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
 
             {/* AQI banner */}
             {aqi&&panel!=='directions'&&<AQIBanner aqi={aqi}/>}
@@ -3312,7 +4558,6 @@ const fetchAqi = async (lat, lon) => {
             {panel==='directions'&&selectedRoute&&(()=>{
               const m=MODE_META[selectedRoute.mode]||{};
               const totalSteps=selectedRoute.steps?.length||0;
-              const pct=activeStep!=null?Math.round((activeStep/Math.max(totalSteps-1,1))*100):0;
               return (
                 <div className="rp-dir">
                   <div className="rp-dir-head">
@@ -3327,9 +4572,9 @@ const fetchAqi = async (lat, lon) => {
                         <div style={{flex:1,minWidth:0}}>
                           <div className="rp-dir-title">{origin?.name?.split(',')[0]} → {destination?.name?.split(',')[0]}</div>
                           <div className="rp-dir-meta">
-                            <span className="rp-dir-meta-pill">{selectedRoute.duration} min</span>
-                            <span className="rp-dir-meta-pill">{selectedRoute.distance} km</span>
-                            <span className="rp-dir-meta-pill eco">🌿 {selectedRoute.co2Saved} kg saved</span>
+                            <span className="rp-dir-meta-pill">{formatMinutes(selectedRoute.duration)}</span>
+                            <span className="rp-dir-meta-pill">{formatKm(selectedRoute.distance)}</span>
+                            <span className="rp-dir-meta-pill eco">{selectedRoute.co2Saved} kg CO₂ saved</span>
                           </div>
                         </div>
                       </div>
@@ -3337,41 +4582,57 @@ const fetchAqi = async (lat, lon) => {
 
                     {/* Action buttons row */}
                     <div className="rp-dir-btns" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div style={{ display: 'flex', gap: 8, width: '100%' }}>
-                        {isNavigating
-                          ?<button className="rp-btn-stop" style={{ flex: 1 }} onClick={stopNav}>✕ Stop Navigation</button>
-                          :<button className="rp-btn-go" style={{ flex: 1, '--cc':m.color }} onClick={()=>startNav(selectedRoute)}>▶ Start Navigation</button>
-                        }
-                      </div>
-                      
-                      {!isNavigating && (
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', padding: '6px 10px', borderRadius: 10, background: 'var(--bg-primary)', border: '1px solid var(--border-color)' }}>
+                      {selectedRoute.mode==='transit' ? (
+                        <div className="rp-dir-note">
+                          <div className="rp-dir-note-title">Transit journey plan</div>
+                          <p>
+                            Follow the walking directions to the stop, then board the service shown. Live vehicle positions and bus turn-by-turn are not available in this area.
+                          </p>
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+                          {isNavigating
+                            ?<button className="rp-btn-stop" style={{ flex: 1 }} onClick={stopNav}>
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" style={{marginRight:6}}><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+                              Stop navigation
+                            </button>
+                            :<button className="rp-btn-go" style={{ flex: 1, '--cc':m.color }} onClick={()=>startNav(selectedRoute)}>
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" style={{marginRight:6}}><path d="M8 5v14l11-7z"/></svg>
+                              Start navigation
+                            </button>
+                          }
+                        </div>
+                      )}
+
+                      {!isNavigating && selectedRoute.mode!=='transit' && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', padding: '7px 0', background: 'transparent', border: 0 }}>
                           <input
                             type="checkbox"
                             checked={useGPS}
                             onChange={(e) => setUseGPS(e.target.checked)}
-                            style={{ accentColor: 'var(--primary)', cursor: 'pointer' }}
+                            style={{ accentColor: 'var(--primary)', cursor: 'pointer', margin: 0 }}
                           />
-                          <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                            🛰️ Live GPS Mode (Arrival verified)
+                          <span style={{ fontSize: '0.72rem', fontWeight: 400, color: 'var(--text-secondary)' }}>
+                            Verify arrival with live GPS
                           </span>
                         </label>
                       )}
-                      
+
                       {isNavigating && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', fontWeight: 700, color: useGPS ? '#3b82f6' : 'var(--primary)', flex: 1 }}>
-                            <span>{useGPS ? '🛰️ Live GPS Active' : '🏃 Simulating Journey...'}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.7rem', fontWeight: 500, color:'var(--text-secondary)', flex: 1 }}>
+                            <span style={{
+                              width: 6, height: 6, borderRadius: '50%',
+                              background: useGPS ? 'var(--primary)' : 'var(--text-muted)',
+                              display: 'inline-block',
+                            }}/>
+                            <span>{useGPS ? 'Live GPS active' : 'Simulated journey'}</span>
                           </div>
                           {useGPS && distToDest !== null && (
-                            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)', flexShrink: 0 }}>
-                              <strong style={{ color: 'var(--text-primary)' }}>
-                                {distToDest < 1000 ? `${Math.round(distToDest)}m` : `${(distToDest/1000).toFixed(1)}km`}
-                              </strong>
+                            <div style={{ fontSize: '0.68rem', fontWeight: 400, color: 'var(--text-muted)', flexShrink: 0, fontVariantNumeric:'tabular-nums' }}>
+                              {distToDest < 1000 ? `${Math.round(distToDest)} m` : `${(distToDest/1000).toFixed(1)} km`}
                               {' · '}
-                              <strong style={{ color: 'var(--text-primary)' }}>
-                                {Math.max(1, Math.round(selectedRoute.duration * (distToDest / (parseFloat(selectedRoute.distance) * 1000 || 1)) || 0))} min
-                              </strong>
+                              {Math.max(1, Math.round(selectedRoute.duration * (distToDest / (parseFloat(selectedRoute.distance) * 1000 || 1)) || 0))} min
                             </div>
                           )}
                         </div>
@@ -3385,72 +4646,83 @@ const fetchAqi = async (lat, lon) => {
                     )}
                   </div>
 
-                  {/* Step count header */}
-                  <div style={{padding:'10px 14px 6px',flexShrink:0,display:'flex',alignItems:'center',justifyContent:'space-between'}}>
-                    <span style={{fontSize:11,fontWeight:700,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'0.07em'}}>
-                      {totalSteps} Steps
+                  {/* Section header */}
+                  <div style={{padding:'12px 16px 8px',flexShrink:0,display:'flex',alignItems:'baseline',justifyContent:'space-between',gap:12}}>
+                    <span style={{fontSize:'0.58rem',fontWeight:600,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'0.1em'}}>
+                      {selectedRoute.mode==='transit' ? 'Journey' : 'Directions'}
                     </span>
-                    {activeStep !== null && (
-                      <span style={{fontSize:11,fontWeight:700,color:'var(--primary)'}}>
-                        Step {activeStep+1} of {totalSteps}
-                      </span>
-                    )}
+                    <span style={{fontSize:'0.66rem',color:'var(--text-muted)',fontVariantNumeric:'tabular-nums'}}>
+                      {selectedRoute.mode==='transit'
+                        ? (selectedRoute.transit?.available
+                            ? `Departs ${selectedRoute.transit.departAt} · ${selectedRoute.transit.headway.toLowerCase()}`
+                            : selectedRoute.transit
+                              ? 'Stop data unavailable'
+                              : 'Preparing stop details')
+                        : `${totalSteps} ${totalSteps===1?'step':'steps'} · ${formatKm(selectedRoute.distance)}`}
+                    </span>
                   </div>
 
-                  {/* Steps list */}
-                  <div className="rp-steps" ref={el => {
-                    if (el && activeStep !== null) {
-                      const activeEl = el.querySelector('.rp-step.on');
-                      if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                    }
-                  }}>
-                    {selectedRoute.steps?.map((step,idx)=>(
-                      <div key={idx} className={`rp-step ${activeStep===idx?'on':''}`} onClick={()=>focusStep(step,idx)}>
-                        <div className="rp-step-ico">
-                          <DirectionArrow
-                            type={step.type}
-                            modifier={step.modifier}
-                            size={16}
-                            color={activeStep===idx ? '#fff' : '#475569'}
-                          />
-                        </div>
-                        <div className="rp-step-body">
-                          <div className="rp-step-inst">{step.instruction}</div>
-                          <div className="rp-step-dist">
-                            {step.distance>0&&<span className="rp-step-dist-badge">{formatDist(step.distance)}</span>}
-                            {step.duration>0&&<span style={{color:'var(--text-muted)',fontSize:11}}>{formatDur(step.duration)}</span>}
+                  {selectedRoute.mode==='transit' ? (
+                    <TransitJourney route={selectedRoute} origin={origin} destination={destination}/>
+                  ) : (
+                    <div className="rp-steps" ref={el => {
+                      if (el && activeStep !== null) {
+                        const activeEl = el.querySelector('.rp-step.on');
+                        if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                      }
+                    }}>
+                      {selectedRoute.steps?.map((step,idx)=>(
+                        <div key={idx} className={`rp-step ${activeStep===idx?'on':''}`} onClick={()=>focusStep(step,idx)}>
+                          <div className="rp-step-ico">
+                            <DirectionArrow
+                              type={step.type}
+                              modifier={step.modifier}
+                              size={16}
+                              color={activeStep===idx ? '#fff' : 'currentColor'}
+                            />
+                          </div>
+                          <div className="rp-step-body">
+                            <div className="rp-step-inst">{step.instruction}</div>
+                            {step.road && !step.instruction?.includes(step.road) && (
+                              <span className="rp-step-road">via {step.road}</span>
+                            )}
+                            <div className="rp-step-dist">
+                              {step.distance>0&&<span className="rp-step-dist-badge">{formatDist(step.distance)}</span>}
+                              {step.duration>0&&<span style={{color:'var(--text-muted)',fontSize:'0.64rem'}}>{formatDur(step.duration)}</span>}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
-                    <div className="rp-step rp-step-arrive">
-                      <div className="rp-step-ico">
-                        <DirectionArrow type="arrive" size={16} color="#10b981" />
-                      </div>
-                      <div className="rp-step-body">
-                        <div className="rp-step-inst">Arrive at {destination?.name?.split(',')[0]}</div>
-                        <div className="rp-step-dist" style={{color:'#10b981',fontWeight:600}}>You've reached your destination 🎉</div>
+                      ))}
+                      <div className="rp-step rp-step-arrive">
+                        <div className="rp-step-ico">
+                          <DirectionArrow type="arrive" size={16} color="var(--primary, #4A7C59)" />
+                        </div>
+                        <div className="rp-step-body">
+                          <div className="rp-step-inst">Arrive at {destination?.name?.split(',')[0]}</div>
+                          <div className="rp-step-dist">Destination reached</div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <button className="rp-back" onClick={()=>setPanel('routes')}>← Back to Routes</button>
+                  )}
                 </div>
               );
             })()}
 
             {/* Empty state */}
-            {routes.length===0&&!loading&&(
+            {routes.length===0&&!loading&&!(panel==='routes'&&activeModeView==='transit')&&(
               <div className="rp-empty">
                 <div className="rp-empty-ico">
-                  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#cbd5e1" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
                     <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/>
                     <line x1="9" y1="3" x2="9" y2="18"/>
                     <line x1="15" y1="6" x2="15" y2="21"/>
                   </svg>
                 </div>
-                <div className="rp-empty-title">Plan your eco journey</div>
-                <div className="rp-empty-sub">Enter a start and destination to compare eco-friendly routes</div>
-                <div style={{fontSize:11,color:'#cbd5e1',marginTop:8}}>Press <kbd style={{background:'#f1f5f9',padding:'2px 6px',borderRadius:5,fontSize:11,border:'1px solid #e2e8f0'}}>?</kbd> for shortcuts</div>
+                <div className="rp-empty-title">Where are you headed?</div>
+                <div className="rp-empty-sub">Set a start and destination to compare carbon, time and cost across travel modes.</div>
+                <div style={{fontSize:'0.66rem',color:'var(--text-muted)',marginTop:6}}>
+                  Press <kbd style={{background:'var(--bg-card)',padding:'1px 5px',borderRadius:4,fontSize:'0.64rem',border:'1px solid var(--border-color)',fontFamily:'inherit'}}>?</kbd> for shortcuts
+                </div>
               </div>
             )}
 
@@ -3488,14 +4760,16 @@ const fetchAqi = async (lat, lon) => {
             }}>
               <div>
                 <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 8 }}>Map not configured</div>
-                <div style={{ fontSize: 14, opacity: .85 }}>Set <b>REACT_APP_MAPBOX_API_KEY</b> to enable live maps.<br/>You can still try the <b>TERRA</b> recorder, which includes its own free map fallback.</div>
+                <div style={{ fontSize: 14, opacity: .85 }}>Set <b>REACT_APP_MAPBOX_API_KEY</b> to enable live maps.<br/>You can still try the <b>ROAM</b> recorder, which includes its own free map fallback.</div>
               </div>
             </div>
           )}
 
           {mapSelectDestMode && (
             <div className="rp-dest-banner">
-              <span className="rp-dest-banner-icon">📍</span>
+              <span className="rp-dest-banner-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.5"/></svg>
+              </span>
               <span className="rp-dest-banner-text">Click on the map to set your destination</span>
               <button 
                 className="rp-dest-banner-btn"
@@ -3506,18 +4780,20 @@ const fetchAqi = async (lat, lon) => {
             </div>
           )}
 
-          {/* Floating turn card — shown during navigation */}
+          {/* Floating turn card - shown during navigation */}
           <NavTurnCard
             step={selectedRoute?.steps?.[activeStep ?? 0]}
             nextStep={selectedRoute?.steps?.[activeStep != null ? activeStep + 1 : 1]}
+            stepIndex={activeStep ?? 0}
             isNavigating={isNavigating}
             progress={animProgress}
             totalSteps={selectedRoute?.steps?.length ?? 0}
+            distanceToTurn={navDistanceToTurn}
             voiceOn={voiceOn}
             onToggleVoice={() => setVoiceOn(v => !v)}
           />
 
-          {/* Nav strip — bottom bar */}
+          {/* Nav strip - bottom bar */}
           <NavStrip
             route={selectedRoute}
             progress={animProgress}
@@ -3532,11 +4808,11 @@ const fetchAqi = async (lat, lon) => {
           {/* Traffic legend */}
           {traffic&&(
             <div className="rp-traffic-legend">
-              <div className="rp-traffic-legend-title">Traffic</div>
-              {[['#22c55e','Free flow'],['#f59e0b','Moderate'],['#ef4444','Heavy'],['#7f1d1d','Severe']].map(([c,l])=>(
+              <div className="rp-traffic-legend-title">Live traffic</div>
+              {[['#3E8E5A','Free flowing'],['#C98A2E','Slow'],['#C4453A','Heavy'],['#7A1F1A','Severe']].map(([c,l])=>(
                 <div key={l} className="rp-tl-row">
                   <div className="rp-tl-dot" style={{background:c}}/>
-                  <span style={{fontSize:11,color:'#475569',fontWeight:500}}>{l}</span>
+                  <span style={{fontSize:'0.66rem',color:'var(--text-secondary)',fontWeight:500}}>{l}</span>
                 </div>
               ))}
             </div>
@@ -3544,8 +4820,51 @@ const fetchAqi = async (lat, lon) => {
 
           {/* Map controls */}
           <div className="rp-map-ctrl">
-            {/* Locate Me FAB */}
-            <button className="rp-map-btn" onClick={handleLocateMe} title="My live location">
+            {/* Layer picker: satellite, traffic, night */}
+            <div style={{position:'relative'}}>
+              <button
+                className={`rp-map-btn ${showMapLayers?'on':''}`}
+                onClick={()=>setShowMapLayers(v=>!v)}
+                title={traffic ? 'Map layers · traffic on' : 'Map layers'}
+                aria-label={traffic ? 'Map layers, live traffic is on' : 'Map layers'}
+                aria-expanded={showMapLayers}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>
+                </svg>
+                {traffic&&!showMapLayers&&<span className="rp-map-badge" aria-hidden="true"/>}
+              </button>
+
+              {showMapLayers && (
+                <div className="rp-layer-panel" role="dialog" aria-label="Map layers">
+                  <div className="rp-layer-title">Map layers</div>
+                  <button className="rp-layer-option" onClick={toggleStyle} aria-pressed={mapStyle==='satellite-streets-v12'}>
+                    <span>
+                      Satellite
+                      <small>Aerial imagery with street labels</small>
+                    </span>
+                    <span className={`rp-layer-switch ${mapStyle==='satellite-streets-v12'?'on':''}`} aria-hidden="true"/>
+                  </button>
+                  <button className="rp-layer-option" onClick={toggleTraffic} aria-pressed={traffic}>
+                    <span>
+                      Live traffic
+                      <small>{traffic ? 'Congestion shown on roads' : 'Colour roads by congestion'}</small>
+                    </span>
+                    <span className={`rp-layer-switch ${traffic?'on':''}`} aria-hidden="true"/>
+                  </button>
+                  <button className="rp-layer-option" onClick={toggleNightMode} aria-pressed={nightMode}>
+                    <span>
+                      Night map
+                      <small>Low-light basemap</small>
+                    </span>
+                    <span className={`rp-layer-switch ${nightMode?'on':''}`} aria-hidden="true"/>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Locate Me */}
+            <button className="rp-map-btn" onClick={handleLocateMe} title="Go to my live location" aria-label="Go to my live location">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="12" r="7"/>
                 <line x1="12" y1="1" x2="12" y2="4"/>
@@ -3555,60 +4874,40 @@ const fetchAqi = async (lat, lon) => {
               </svg>
             </button>
 
-            {/* ── Compass / Recenter button ──
-                Google Maps' signature control. Shows a compass needle that
-                rotates with the user's heading. Tapping toggles follow-mode
-                (centers + orients to heading) vs north-up. */}
+            {/* Compass / follow-mode */}
             <button
               className={`rp-map-btn ${followingUser ? 'on' : ''}`}
               onClick={handleCompassClick}
-              title={followingUser ? "North up (stop following)" : "Recenter & orient to my heading"}
+              title={followingUser ? "North up (stop following)" : "Recenter and orient to my heading"}
               aria-label={followingUser ? "Switch to north-up view" : "Recenter and follow my heading"}
             >
               <svg
                 width="20" height="20" viewBox="0 0 24 24" fill="none"
                 style={{ transform: userHeading != null ? `rotate(${userHeading}deg)` : 'none', transition: 'transform 0.3s ease' }}
               >
-                {/* Compass rose — red north needle, gray south */}
-                <path d="M12 2 L15 12 L12 10 L9 12 Z" fill="#ef4444" stroke="#ef4444" strokeWidth="1" strokeLinejoin="round"/>
+                <path d="M12 2 L15 12 L12 10 L9 12 Z" fill="#B4453B" stroke="#B4453B" strokeWidth="1" strokeLinejoin="round"/>
                 <path d="M12 22 L9 12 L12 14 L15 12 Z" fill="currentColor" opacity="0.4" stroke="currentColor" strokeWidth="1" strokeLinejoin="round"/>
                 <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
               </svg>
             </button>
 
-            {/* 3D / 2D Perspective Toggle */}
-            <button className={`rp-map-btn ${is3D ? 'on' : ''}`} onClick={toggle3D} title={is3D ? "Switch to 2D view" : "Switch to 3D perspective"}>
-              <span style={{ fontSize: '0.78rem', fontWeight: 800 }}>{is3D ? '2D' : '3D'}</span>
-            </button>
-
-            {/* Map style toggle */}
-            <button className={`rp-map-btn ${mapStyle==='satellite-streets-v12'?'on':''}`} onClick={toggleStyle} title="Toggle satellite layer">
-              {mapStyle==='satellite-streets-v12'
-                ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
-                : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-              }
-            </button>
-
-            {/* Traffic layer toggle */}
-            <button className={`rp-map-btn ${traffic?'on':''}`} onClick={toggleTraffic} title="Toggle real-time traffic">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="5" y="2" width="14" height="20" rx="3"/><circle cx="12" cy="7" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="17" r="1.5" fill="currentColor"/></svg>
-            </button>
-
-            {/* Night mode toggle */}
-            <button className={`rp-map-btn ${nightMode?'night':''}`} onClick={toggleNightMode} title="Toggle night mode">
-              {nightMode
-                ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/></svg>
-                : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-              }
-            </button>
-
-            {/* Zoom Controls */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, paddingTop: 6, borderTop: '1px solid var(--border-color)' }}>
-              <button className="rp-map-btn" onClick={handleZoomIn} title="Zoom in">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <div className="rp-map-group">
+              {/* 3D buildings / 2D */}
+              <button
+                className={`rp-map-btn ${is3D ? 'on' : ''}`}
+                onClick={toggle3D}
+                title={is3D ? "Return to the 2D map" : "Show 3D terrain and buildings"}
+                aria-label={is3D ? "Return to the 2D map" : "Show 3D terrain and buildings"}
+                aria-pressed={is3D}
+              >
+                <span style={{ fontSize: '0.68rem', fontWeight: 700, letterSpacing: '-0.02em' }}>{is3D ? '2D' : '3D'}</span>
               </button>
-              <button className="rp-map-btn" onClick={handleZoomOut} title="Zoom out">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+
+              <button className="rp-map-btn" onClick={handleZoomIn} title="Zoom in" aria-label="Zoom in">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button className="rp-map-btn" onClick={handleZoomOut} title="Zoom out" aria-label="Zoom out">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
               </button>
             </div>
           </div>
@@ -3622,24 +4921,26 @@ const fetchAqi = async (lat, lon) => {
             <div className="rp-modal-handle"/>
             <div className="rp-modal-head">
               <h3>Choose Transport</h3>
-              <button className="rp-modal-x" onClick={()=>setShowModal(false)}>✕</button>
+              <button className="rp-modal-x" aria-label="Close" onClick={()=>setShowModal(false)}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
             </div>
             <p className="rp-modal-sub">Select modes to compare. All routes shown on map simultaneously.</p>
             <div className="rp-mode-grid">
-              {Object.entries(MODE_META).map(([id,m])=>(
+              {PLANNING_MODES.map((id)=>[id,MODE_META[id]]).map(([id,m])=>(
                 <button key={id} className={`rp-mode-btn ${modes.includes(id)?'on':''}`}
                   style={{'--mc':m.color,'--mbg':m.bg}}
                   onClick={()=>setModes(p=>p.includes(id)?p.filter(x=>x!==id):[...p,id])}>
                   <span className="rp-mode-ico">{m.icon}</span>
                   <span className="rp-mode-name">{m.label}</span>
                   <span className="rp-mode-desc">{m.desc}</span>
-                  {modes.includes(id)&&<span className="rp-mode-chk">✓</span>}
+                  {modes.includes(id)&&<span className="rp-mode-chk"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5L20 7"/></svg></span>}
                 </button>
               ))}
             </div>
             <div className="rp-modal-foot">
               <button className="rp-modal-cancel" onClick={()=>setShowModal(false)}>Cancel</button>
-              <button className="rp-modal-ok" onClick={planRoute} disabled={modes.length===0}>Find Routes →</button>
+              <button className="rp-modal-ok" onClick={() => planRoute()} disabled={modes.length===0}>Find Routes →</button>
             </div>
           </div>
         </div>
