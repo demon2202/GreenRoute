@@ -1,6 +1,13 @@
 /* ══════════════════════════════════════════════════════════
    APP SHELL & VIEWPORT
+   The sidebar is a slim rail. It expands over the page on
+   hover/focus, so content width never jumps or reflows.
 ══════════════════════════════════════════════════════════ */
+:root {
+  --sidebar-rail: 84px;
+  --sidebar-open: 272px;
+}
+
 .app-layout {
   display: flex;
   min-height: 100vh;
@@ -14,42 +21,41 @@
   flex: 1;
   min-width: 0;
   min-height: 100vh;
-  margin-left: 84px;
+  margin-left: var(--sidebar-rail);
   position: relative;
   display: flex;
   flex-direction: column;
-  transition: margin-left 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* ══════════════════════════════════════════════════════════
-   SIDEBAR (Organic Slim Rail)
+   SIDEBAR - quiet editorial rail, hover-expanded workspace
 ══════════════════════════════════════════════════════════ */
 .sidebar {
-  width: 84px;
+  width: var(--sidebar-rail);
   height: 100vh;
   position: fixed;
   left: 0;
   top: 0;
   z-index: 1200;
   background: var(--bg-primary, #FBF9F4);
-  border-right: 1.5px solid var(--border-color, #EAE4DA);
-  transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s ease;
+  border-right: 1px solid var(--border-color, #EAE4DA);
+  transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.28s ease;
   overflow: hidden;
   user-select: none;
 }
 
-@media (min-width: 900px) {
-  .sidebar:hover {
-    width: 250px;
-    box-shadow: 12px 0 36px rgba(28, 40, 31, 0.08), 1px 0 0 var(--border-color);
-  }
+.sidebar:hover,
+.sidebar:has(:focus-visible) {
+  width: var(--sidebar-open);
+  box-shadow: 14px 0 42px rgba(17, 23, 20, 0.12);
 }
 
 .sidebar-inner {
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 1rem 0.65rem;
+  padding: 1.15rem 0.75rem 1rem;
   box-sizing: border-box;
   overflow-y: auto;
   overflow-x: hidden;
@@ -61,50 +67,41 @@
   display: none;
 }
 
-/* ── Sidebar Top / Brand ── */
+/* ── Brand ── */
 .sidebar-top {
   display: flex;
   align-items: center;
-  margin-bottom: 0.9rem;
-  padding: 0 0.25rem;
+  margin-bottom: 1.1rem;
+  padding: 0 0.15rem 0 7px;
   flex-shrink: 0;
 }
 
 .brand-link {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: 0.8rem;
   text-decoration: none;
   width: 100%;
+  min-height: 48px;
 }
 
 .brand-emblem {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--bg-secondary, #FFFFFF);
-  border: 1.5px solid var(--border-color, #EAE4DA);
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: var(--primary-soft, #E8EFE9);
+  border: 1px solid color-mix(in srgb, var(--primary, #4A7C59) 22%, transparent);
   color: var(--primary, #4A7C59);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 10px rgba(28, 40, 31, 0.05);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background 0.18s ease, border-color 0.18s ease;
 }
 
 .brand-link:hover .brand-emblem {
-  background: var(--primary-soft, #E8EFE9);
+  background: var(--primary-xlight, #EAF1EB);
   border-color: var(--primary, #4A7C59);
-  transform: scale(1.05);
-}
-
-.brand-letter {
-  font-family: 'Newsreader', Georgia, serif;
-  font-size: 1.55rem;
-  font-weight: 700;
-  color: #FFFFFF;
-  line-height: 1;
 }
 
 .brand-text {
@@ -115,23 +112,27 @@
 
 .brand-name {
   font-family: 'Newsreader', Georgia, serif;
-  font-size: 1.35rem;
-  font-weight: 700;
+  font-size: 1.38rem;
+  font-weight: 600;
   color: var(--text-primary, #1C281F);
-  letter-spacing: -0.02em;
-  line-height: 1.15;
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+  white-space: nowrap;
 }
 
 .brand-tag {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--text-secondary, #5F7163);
-  letter-spacing: 0.02em;
+  font-size: 0.66rem;
+  font-weight: 500;
+  color: var(--text-muted, #95A599);
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  margin-top: 0.28rem;
+  white-space: nowrap;
 }
 
-/* ── Quick Action (+ New Trip) ── */
+/* ── Quick action ── */
 .sidebar-action-wrap {
-  margin-bottom: 1rem;
+  margin-bottom: 1.35rem;
   display: flex;
   justify-content: center;
   flex-shrink: 0;
@@ -139,32 +140,44 @@
 
 .new-trip-btn {
   width: 100%;
-  height: 42px;
-  border-radius: 9999px;
+  height: 44px;
+  border-radius: 9px;
   background: var(--primary, #4A7C59);
   color: #FFFFFF;
-  border: none;
+  border: 1px solid var(--primary, #4A7C59);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.6rem;
+  gap: 0.55rem;
   cursor: pointer;
-  font-family: 'Plus Jakarta Sans', sans-serif;
-  font-size: 0.9rem;
+  font-family: inherit;
+  font-size: 0.86rem;
   font-weight: 600;
   padding: 0 0.5rem;
-  transition: all 0.2s ease;
-  box-shadow: 0 4px 14px var(--primary-glow, rgba(74, 124, 89, 0.25));
+  transition: background 0.16s ease, border-color 0.16s ease;
 }
 
 .new-trip-btn:hover {
   background: var(--primary-hover, #3B6647);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 20px var(--primary-glow, rgba(74, 124, 89, 0.35));
+  border-color: var(--primary-hover, #3B6647);
+}
+
+/* Dark theme uses a light primary fill; white text loses contrast. */
+.dark .new-trip-btn,
+[data-theme='dark'] .new-trip-btn {
+  color: #0E1A12;
 }
 
 .new-trip-btn:active {
-  transform: scale(0.98);
+  transform: translateY(1px);
+}
+
+.sidebar:not(:hover):not(:has(:focus-visible)):not(.sidebar-mobile-open) .new-trip-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  gap: 0;
+  border-radius: 12px;
 }
 
 .new-trip-icon {
@@ -174,124 +187,271 @@
   flex-shrink: 0;
 }
 
-/* ── Primary Navigation ── */
+/* ── Navigation ── */
 .sidebar-nav {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.sidebar-section-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted, #95A599);
+  padding: 0 0.55rem 0 13px;
+  margin: 0.1rem 0 0.55rem;
+  white-space: nowrap;
 }
 
 .nav-list {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.18rem;
   padding-bottom: 0.5rem;
 }
 
 .nav-link {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem;
-  border-radius: 14px;
+  gap: 0.7rem;
+  padding: 0.3rem 0.55rem 0.3rem 13px;
+  border-radius: 8px;
   text-decoration: none;
   color: var(--text-secondary, #5F7163);
-  transition: all 0.2s ease;
-  min-height: 42px;
+  transition: background 0.15s ease, color 0.15s ease;
+  min-height: 44px;
   box-sizing: border-box;
 }
 
 .nav-icon-wrap {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: all 0.2s ease;
+  transition: color 0.15s ease;
 }
 
 .nav-label {
-  font-size: 0.92rem;
-  font-weight: 600;
+  font-size: 0.93rem;
+  font-weight: 500;
   color: inherit;
   white-space: nowrap;
   line-height: 1.2;
 }
 
+.nav-active-mark {
+  position: absolute;
+  left: -0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 22px;
+  border-radius: 0 2px 2px 0;
+  background: var(--primary, #4A7C59);
+}
+
 .nav-link:hover {
+  background: var(--hover-bg, rgba(74, 124, 89, 0.06));
   color: var(--text-primary, #1C281F);
 }
 
-.nav-link:hover .nav-icon-wrap {
-  background: var(--primary-soft, #E8EFE9);
+.nav-link.active {
+  background: transparent;
   color: var(--primary, #4A7C59);
 }
 
-.nav-link.active {
-  background: var(--primary-soft, #E8EFE9);
-  color: var(--primary, #4A7C59);
-  font-weight: 700;
+.nav-link.active .nav-label {
+  font-weight: 600;
 }
 
 .nav-link.active .nav-icon-wrap {
+  color: var(--primary, #4A7C59);
+}
+
+.nav-link:focus-visible {
+  outline: 2px solid var(--primary, #4A7C59);
+  outline-offset: 1px;
+}
+
+/* Rail alignment - keep the icon column on one fixed axis in both states */
+.sidebar:not(:hover):not(:has(:focus-visible)):not(.sidebar-mobile-open) .nav-link {
+  gap: 0;
+  padding-right: 0;
+}
+
+.sidebar:not(:hover):not(:has(:focus-visible)):not(.sidebar-mobile-open) .brand-link {
+  gap: 0;
+}
+
+/* ── Weekly impact block ── */
+.sidebar-impact {
+  margin: 0.85rem 0 0.4rem;
+  padding: 0.95rem 0.55rem 0.9rem 13px;
+  border-top: 1px solid var(--border-color, #EAE4DA);
+  border-bottom: 1px solid var(--border-color, #EAE4DA);
+  flex-shrink: 0;
+}
+
+.impact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.impact-eyebrow {
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted, #95A599);
+}
+
+.impact-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--primary, #4A7C59);
+}
+
+.impact-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
   background: var(--primary, #4A7C59);
-  color: #FFFFFF;
-  box-shadow: 0 4px 12px var(--primary-glow, rgba(74, 124, 89, 0.25));
+  animation: impactPulse 2.8s ease-in-out infinite;
 }
 
-.dark .nav-link.active {
-  background: var(--primary-soft, #1E3326);
-  color: var(--primary, #5EAD78);
+@keyframes impactPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
-.dark .nav-link.active .nav-icon-wrap {
-  background: var(--primary, #5EAD78);
-  color: #111714;
+.impact-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
 }
 
-/* ── Sidebar Bottom Footer ── */
+.impact-value {
+  font-family: 'Newsreader', Georgia, serif;
+  font-size: 1.9rem;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 1;
+  color: var(--text-primary, #1C281F);
+  font-variant-numeric: tabular-nums;
+}
+
+.impact-unit {
+  font-size: 0.66rem;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-muted, #95A599);
+  max-width: 64px;
+}
+
+.impact-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 0.5rem;
+  font-size: 0.76rem;
+  color: var(--text-secondary, #5F7163);
+  font-variant-numeric: tabular-nums;
+}
+
+.impact-sep { color: var(--border-color, #EAE4DA); }
+
+.impact-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 0.7rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--border-color, #EAE4DA);
+}
+
+.impact-tier {
+  font-size: 0.66rem;
+  font-weight: 500;
+  color: var(--text-muted, #95A599);
+}
+
+.impact-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--primary, #4A7C59);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.impact-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* ── Bottom footer ── */
 .sidebar-bottom {
   margin-top: auto;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.08rem;
   padding-top: 0.75rem;
-  border-top: 1.5px solid var(--border-color, #EAE4DA);
+  border-top: 1px solid var(--border-color, #EAE4DA);
 }
 
 .bottom-link {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.45rem 0.5rem;
-  border-radius: 12px;
+  gap: 0.7rem;
+  padding: 0.28rem 0.55rem 0.28rem 13px;
+  border-radius: 8px;
   background: transparent;
   border: none;
   cursor: pointer;
   color: var(--text-secondary, #5F7163);
   text-decoration: none;
   font-family: inherit;
-  font-size: 0.88rem;
-  font-weight: 600;
-  transition: all 0.2s ease;
+  font-size: 0.91rem;
+  font-weight: 500;
+  transition: background 0.15s ease, color 0.15s ease;
   width: 100%;
   text-align: left;
   min-height: 38px;
 }
 
 .bottom-icon-wrap {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: all 0.2s ease;
+  transition: color 0.15s ease;
 }
 
 .bottom-label {
@@ -299,45 +459,47 @@
   line-height: 1.2;
 }
 
+.theme-state {
+  margin-left: auto;
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted, #95A599);
+}
+
+.theme-state.on { color: var(--primary, #4A7C59); }
+
 .bottom-link:hover {
+  background: var(--hover-bg, rgba(74, 124, 89, 0.06));
   color: var(--text-primary, #1C281F);
 }
 
-.bottom-link:hover .bottom-icon-wrap {
-  background: var(--primary-soft, #E8EFE9);
-  color: var(--primary, #4A7C59);
+.sidebar:not(:hover):not(:has(:focus-visible)):not(.sidebar-mobile-open) .bottom-link {
+  gap: 0;
+  padding-right: 0;
 }
 
-.bottom-link.active {
-  color: var(--primary, #4A7C59);
-  font-weight: 700;
-}
-
-.bottom-link.active .bottom-icon-wrap {
-  background: var(--primary, #4A7C59);
-  color: #FFFFFF;
-}
-
-/* ── User Avatar Pill at Bottom ── */
+/* ── User ── */
 .sidebar-user-pill {
-  margin-top: 0.35rem;
-  padding-top: 0.35rem;
-  border-top: 1px solid var(--border-light, #F2EDE4);
+  margin-top: 0.45rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border-color, #EAE4DA);
   flex-shrink: 0;
 }
 
 .user-pill-link {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.7rem;
   text-decoration: none;
-  padding: 0.35rem;
-  border-radius: 14px;
-  transition: background 0.2s ease;
+  padding: 0.3rem 0.35rem 0.3rem 11px;
+  border-radius: 9px;
+  transition: background 0.15s ease;
 }
 
 .user-pill-link:hover {
-  background: var(--primary-soft, #E8EFE9);
+  background: var(--hover-bg, rgba(74, 124, 89, 0.06));
 }
 
 .user-avatar-wrap {
@@ -352,7 +514,7 @@
   height: 38px;
   border-radius: 50%;
   object-fit: cover;
-  border: 2px solid var(--primary, #4A7C59);
+  border: 1px solid var(--border-color, #EAE4DA);
   display: block;
 }
 
@@ -360,75 +522,98 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary, #4A7C59), #7DAF87);
-  color: #FFFFFF;
+  background: var(--primary-soft, #E8EFE9);
+  color: var(--primary, #4A7C59);
+  border: 1px solid color-mix(in srgb, var(--primary, #4A7C59) 20%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.85rem;
-  font-weight: 700;
-  box-shadow: 0 2px 8px var(--primary-glow, rgba(74, 124, 89, 0.25));
-}
-
-.user-status-dot {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #22C55E;
-  border: 2px solid var(--bg-primary, #FBF9F4);
+  font-size: 0.76rem;
+  font-weight: 600;
 }
 
 .user-info-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1;
 }
 
 .user-display-name {
-  font-size: 0.88rem;
-  font-weight: 700;
+  font-size: 0.9rem;
+  font-weight: 600;
   color: var(--text-primary, #1C281F);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 130px;
+  max-width: 136px;
 }
 
 .user-role-label {
   font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--primary, #4A7C59);
+  font-weight: 400;
+  color: var(--text-muted, #95A599);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 136px;
+  margin-top: 1px;
 }
 
-/* ── Text Visibility for Rail vs Expanded ── */
+.user-chevron {
+  color: var(--text-muted, #95A599);
+  display: flex;
+  flex-shrink: 0;
+}
+
+.sidebar:not(:hover):not(:has(:focus-visible)):not(.sidebar-mobile-open) .sidebar-user-pill {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0.2rem;
+}
+
+.sidebar:not(:hover):not(:has(:focus-visible)):not(.sidebar-mobile-open) .user-pill-link {
+  justify-content: center;
+  gap: 0;
+  padding: 0.3rem 0;
+}
+
+/* ── Rail vs expanded visibility ── */
+.sidebar:not(:hover):not(:has(:focus-visible)):not(.sidebar-mobile-open) .sidebar-impact {
+  display: none;
+}
+
 .sidebar-expand-only {
   opacity: 0;
   max-width: 0;
   overflow: hidden;
   white-space: nowrap;
   pointer-events: none;
-  transition: opacity 0.18s ease, max-width 0.22s ease;
+  transition: opacity 0.14s ease, max-width 0.24s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@media (min-width: 900px) {
-  .sidebar:hover .sidebar-expand-only {
-    opacity: 1;
-    max-width: 180px;
-    pointer-events: auto;
-  }
+.sidebar:hover .sidebar-expand-only,
+.sidebar:has(:focus-visible) .sidebar-expand-only,
+.sidebar.sidebar-mobile-open .sidebar-expand-only {
+  opacity: 1;
+  max-width: 220px;
+  pointer-events: auto;
+}
+
+/* Short desktop screens: keep primary navigation and account controls
+   visible without squeezing the impact block into the nav list. */
+@media (min-width: 900px) and (max-height: 880px) {
+  .sidebar-impact { display: none; }
 }
 
 /* ══════════════════════════════════════════════════════════
    MOBILE HEADER & RESPONSIVENESS
-══════════════════════════════════════════════════════════ */
+═════════════════════════════════════════════════════════ */
 .mobile-header {
   display: none;
   height: 60px;
   background: var(--bg-primary, #FBF9F4);
-  border-bottom: 1.5px solid var(--border-color, #EAE4DA);
+  border-bottom: 1px solid var(--border-color, #EAE4DA);
   padding: 0 1rem;
   align-items: center;
   justify-content: space-between;
@@ -468,20 +653,19 @@
 .mobile-brand-emblem {
   width: 32px;
   height: 32px;
-  border-radius: 10px;
-  background: var(--bg-secondary, #FFFFFF);
-  border: 1.5px solid var(--border-color, #EAE4DA);
+  border-radius: 9px;
+  background: var(--primary-soft, #E8EFE9);
+  border: 1px solid color-mix(in srgb, var(--primary, #4A7C59) 20%, transparent);
   color: var(--primary, #4A7C59);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
 }
 
 .mobile-brand-title {
   font-family: 'Newsreader', Georgia, serif;
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary, #1C281F);
 }
 
@@ -489,7 +673,7 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  border: 1.5px solid var(--primary, #4A7C59);
+  border: 1px solid var(--border-color, #EAE4DA);
   object-fit: cover;
 }
 
@@ -498,18 +682,26 @@
   height: 32px;
   border-radius: 50%;
   background: var(--primary, #4A7C59);
-  color: #fff;
+  color: var(--text-inverse, #FFFFFF);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
 @media (max-width: 899px) {
   .app-layout {
     flex-direction: column;
     width: 100%;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  .main-content-viewport {
+    margin-left: 0;
+    width: 100%;
+    min-width: 100%;
     min-height: 100vh;
     overflow-x: hidden;
   }
@@ -525,37 +717,35 @@
     z-index: 1100;
   }
 
-  .main-content-viewport {
-    margin-left: 0;
-    width: 100%;
-    min-width: 100%;
-    min-height: 100vh;
-    overflow-x: hidden;
-  }
-
   .sidebar {
     transform: translateX(-100%);
-    width: 260px;
-    box-shadow: none;
+    width: 276px;
+    border-right: 1px solid var(--border-color, #EAE4DA);
     transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    background: var(--bg-primary, #FBF9F4);
   }
 
   .sidebar.sidebar-mobile-open {
     transform: translateX(0);
-    box-shadow: 16px 0 48px rgba(0, 0, 0, 0.2);
+    box-shadow: 18px 0 48px rgba(17, 23, 20, 0.16);
   }
 
   .sidebar.sidebar-mobile-open .sidebar-expand-only {
     opacity: 1;
-    max-width: 180px;
+    max-width: 220px;
     pointer-events: auto;
+  }
+
+  /* The drawer scrolls as one sheet; nested nav scrolling hides items. */
+  .sidebar-nav {
+    flex: 0 0 auto;
+    overflow: visible;
   }
 
   .sidebar-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.4);
-    backdrop-filter: blur(4px);
+    background: rgba(17, 23, 20, 0.38);
     z-index: 1150;
     animation: fadeIn 0.2s ease;
   }
@@ -565,7 +755,7 @@
 [data-theme='dark'] .brand-emblem,
 .dark .mobile-brand-emblem,
 [data-theme='dark'] .mobile-brand-emblem {
-  background: #24342A;
-  border-color: rgba(255, 255, 255, 0.12);
-  color: #7DAF87;
+  background: var(--primary-soft, #1E3326);
+  border-color: rgba(94, 173, 120, 0.22);
+  color: var(--primary, #5EAD78);
 }

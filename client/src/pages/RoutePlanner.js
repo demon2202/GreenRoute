@@ -3007,7 +3007,7 @@ const fetchAqi = async (lat, lon) => {
         .rp-cv{display:block;font-size:1.15rem;font-weight:800;color:#fff;letter-spacing:-0.03em;line-height:1;}
         .rp-cl{display:block;font-size:0.6rem;color:rgba(167,243,208,0.7);text-transform:uppercase;letter-spacing:0.07em;margin-top:2px;}
         .rp-cdv{width:1px;height:26px;background:rgba(255,255,255,0.12);}
-        .rp-cgoal{color:#6ee7b7!important;}
+        .dark .rp-cgoal{color:#6ee7b7!important;}
         .rp-cbar-wrap{position:absolute;bottom:0;left:0;right:0;height:3px;background:rgba(255,255,255,0.15);}
         .rp-cbar{height:100%;width:100%;background:linear-gradient(90deg,#34d399,#6ee7b7);transform-origin:left;transition:transform 0.8s ease;}
 
@@ -3454,7 +3454,7 @@ const fetchAqi = async (lat, lon) => {
         .rp-find{
           height:48px;border-radius:10px;
           background:var(--primary);
-          color:#fff;font-size:0.86rem;font-weight:600;
+          color:var(--text-inverse,#fff);font-size:0.86rem;font-weight:600;
           box-shadow:none;
         }
         .rp-find:hover:not(:disabled){
@@ -3593,7 +3593,7 @@ const fetchAqi = async (lat, lon) => {
         .rp-card-actions{display:flex;gap:8px;margin-top:12px;}
         .rp-go{
           height:42px;border-radius:7px;border:none;
-          background:var(--primary);color:#fff;
+          background:var(--primary);color:var(--text-inverse,#fff);
           font-size:0.8rem;font-weight:600;
           box-shadow:none;
         }
@@ -3681,6 +3681,7 @@ const fetchAqi = async (lat, lon) => {
         }
         .rp-btn-go{
           height:42px;border-radius:7px;background:var(--primary);
+          color:var(--text-inverse,#fff);
           font-size:0.8rem;font-weight:600;box-shadow:none;
         }
         .rp-btn-go:hover{background:var(--primary-hover);box-shadow:none;transform:none;}
@@ -3711,7 +3712,7 @@ const fetchAqi = async (lat, lon) => {
         }
         .rp-step.on .rp-step-ico{
           background:var(--primary);border-color:var(--primary);
-          color:#fff;box-shadow:none;
+          color:var(--text-inverse,#fff);box-shadow:none;
         }
         .rp-step.on .rp-step-inst{color:var(--primary);}
         .rp-step-body{padding-top:2px;}
@@ -3765,7 +3766,7 @@ const fetchAqi = async (lat, lon) => {
           color:var(--text-secondary);display:flex;align-items:center;justify-content:center;
           flex-shrink:0;
         }
-        .rp-tleg-node.bus{background:var(--primary);border-color:var(--primary);color:#fff;}
+        .rp-tleg-node.bus{background:var(--primary);border-color:var(--primary);color:var(--text-inverse,#fff);}
         .rp-tleg-node.end{border-radius:6px;}
         .rp-tleg-line{flex:1;width:1px;background:var(--border-color);min-height:22px;}
         .rp-tleg-body{flex:1;min-width:0;padding-bottom:20px;}
@@ -3950,7 +3951,7 @@ const fetchAqi = async (lat, lon) => {
         .rp-overlay{backdrop-filter:none;background:rgba(17,23,20,0.52);}
         .rp-modal{border-radius:14px;box-shadow:0 18px 50px rgba(17,23,20,0.24);}
         .rp-modal-ok{
-          background:var(--primary);color:#fff;border-radius:7px;
+          background:var(--primary);color:var(--text-inverse,#fff);border-radius:7px;
           box-shadow:none;font-weight:600;
         }
         .rp-modal-ok:hover:not(:disabled){background:var(--primary-hover);box-shadow:none;transform:none;}

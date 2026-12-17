@@ -21,7 +21,7 @@ const escapeHtml = (s) =>
 // (hash-hue) so the player can tell at a glance what's theirs.
 const getOwnerColor = (ownerId, isMe = false) => {
   if (!ownerId) return '#64748b'; // Slate gray fallback
-  if (isMe) return '#10b981'; // Always green for the current user — critical readability fix
+  if (isMe) return '#10b981'; // Always green for the current user - critical readability fix
 
   const idStr = ownerId.toString();
   let hash = 0;
@@ -33,6 +33,23 @@ const getOwnerColor = (ownerId, isMe = false) => {
   // Avoid greens (120° ± 30°) for rivals so they never look like "me"
   if (hue > 90 && hue < 150) hue = (hue + 60) % 360;
   return `hsl(${hue}, 78%, 56%)`;
+};
+
+/* Territory owner colours are bright hues; pick the ink (white or dark
+   evergreen) that actually reads on the marker badge. */
+const readableInkOn = (color) => {
+  const probe = document.createElement('span');
+  probe.style.display = 'none';
+  probe.style.color = color;
+  document.body.appendChild(probe);
+  const rgb = (getComputedStyle(probe).color.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+  probe.remove();
+  if (rgb.length < 3) return '#FFFFFF';
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const lum = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const inkLum = 0.2126 * lin(0x0E) + 0.7152 * lin(0x20) + 0.0722 * lin(0x12);
+  return contrast(lum, 1) >= contrast(lum, inkLum) ? '#FFFFFF' : '#0E2012';
 };
 
 // Calculate distance between two coordinates in meters (Haversine)
@@ -51,29 +68,73 @@ const getDistance = (coord1, coord2) => {
   return R * c;
 };
 
-// Detect closed loops within walked path
-const checkLoop = (path) => {
-  if (path.length < 4) return null;
-  const lastPoint = path[path.length - 1];
+// Shoelace area for a [lng, lat] ring, in square metres. Used to reject
+// degenerate loops before a network round-trip.
+const ringAreaM2 = (ring) => {
+  if (!ring || ring.length < 4) return 0;
+  let sum = 0;
+  const lat0 = ring[0][1];
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  const ky = 110574;
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [x1, y1] = [ring[i][0] * kx, ring[i][1] * ky];
+    const [x2, y2] = [ring[i + 1][0] * kx, ring[i + 1][1] * ky];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum) / 2;
+};
 
-  // Look for a close point in the history (skipping the last 3 points)
-  for (let i = 0; i < path.length - 3; i++) {
-    const prevPoint = path[i];
-    const dist = getDistance(lastPoint, prevPoint);
-    if (dist < 20) { // Within 20 meters
-      let pathDist = 0;
-      for (let j = i; j < path.length - 1; j++) {
-        pathDist += getDistance(path[j], path[j + 1]);
-      }
-      if (pathDist >= 100) { // Walked distance validation (at least 100 meters)
-        return {
-          loopStartIndex: i,
-          loopCoords: path.slice(i)
-        };
-      }
+const segmentsCross = (a, b, c, d) => {
+  const ccw = (p, q, r) => (r[1] - p[1]) * (q[0] - p[0]) > (q[1] - p[1]) * (r[0] - p[0]);
+  return ccw(a, c, d) !== ccw(b, c, d) && ccw(a, b, c) !== ccw(a, b, d);
+};
+
+// A loop is valid for capture when it is a simple (non self-intersecting)
+// ring with real area. Any closed shape is allowed, not just rectangles.
+const ringSelfIntersects = (ring) => {
+  const n = ring.length;
+  if (n < 5) return false;
+  for (let i = 0; i < n - 1; i++) {
+    for (let j = i + 2; j < n - 1; j++) {
+      if (i === 0 && j === n - 2) continue; // closing segment touches start
+      if (segmentsCross(ring[i], ring[i + 1], ring[j], ring[j + 1])) return true;
     }
   }
-  return null;
+  return false;
+};
+
+// Detect closed loops within a walked path. Returns the CLOSEST return point
+// (not the first one that happens to be within range), so the captured ring
+// is the smallest honest loop the user actually walked.
+const checkLoop = (path) => {
+  if (path.length < 6) return null;
+  const lastPoint = path[path.length - 1];
+  let best = null;
+
+  // Skip the most recent points: they are physically next to the user and
+  // would always look like a "closure" at 20 m.
+  for (let i = 0; i < path.length - 4; i++) {
+    const dist = getDistance(lastPoint, path[i]);
+    if (dist > 25) continue;
+    let pathDist = 0;
+    for (let j = i; j < path.length - 1; j++) pathDist += getDistance(path[j], path[j + 1]);
+    if (pathDist < 100) continue; // too small to be a territory
+    if (!best || dist < best.closeM) {
+      best = { loopStartIndex: i, loopCoords: path.slice(i), closeM: dist, pathDist };
+    }
+  }
+  if (!best) return null;
+
+  // Close the ring exactly on its first vertex.
+  const ring = best.loopCoords.map((c) => [c[0], c[1]]);
+  const [fLng, fLat] = ring[0];
+  const [lLng, lLat] = ring[ring.length - 1];
+  if (fLng !== lLng || fLat !== lLat) ring.push([fLng, fLat]);
+
+  if (ringSelfIntersects(ring)) return { invalid: 'Your path crossed itself. Walk a simple outline with no crossings.' };
+  if (ringAreaM2(ring) < 200) return { invalid: 'That loop is too small to hold. Make it at least a few hundred square metres.' };
+
+  return { loopStartIndex: best.loopStartIndex, loopCoords: ring, closeM: best.closeM };
 };
 
 // Ray-casting Point-in-Polygon check
@@ -123,6 +184,18 @@ const triggerHapticFeedback = () => {
   }
 };
 
+/* Auth responses expose the Mongo id as `id` (see /api/auth/current_user),
+   while populated territory owners use `_id`. Compare both forms so the app
+   always recognises the player's own land instead of showing "0 territories"
+   or letting the owner attack their own boundary. */
+const userIdOf = (account) => account?.id || account?._id || null;
+
+const isOwnerMe = (owner, account) => {
+  const ownerId = owner?._id || owner;
+  const me = userIdOf(account);
+  return Boolean(ownerId && me && String(ownerId) === String(me));
+};
+
 const Territories = ({ user, theme }) => {
   const mapContainer = useRef(null);
   const map = useRef(null);
@@ -157,6 +230,7 @@ const Territories = ({ user, theme }) => {
   const [attackVisitedCheckpoints, setAttackVisitedCheckpoints] = useState([]);
 
   const [errorMsg, setErrorMsg] = useState('');
+  const [mapErrorMsg, setMapErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [noMapToken, setNoMapToken] = useState(false);
 
@@ -245,33 +319,70 @@ const Territories = ({ user, theme }) => {
   const cellsRef = useRef([]);
   useEffect(() => { cellsRef.current = cells; }, [cells]);
 
-  // Fetch territories inside active viewport bounds
+  // Real-time attack registry: cellId → { attackerName, laps, requiredLaps, ts }.
+  // Declared before redrawCells so the render callback always reads a live ref.
+  const attackedCellsRef = useRef(new Map());
+
+  // View state: the map can zoom all the way out to a world view so a player
+  // can see territories claimed anywhere. `viewZoom` drives the capture hint.
+  const [viewZoom, setViewZoom] = useState(4.2);
+  const viewZoomRef = useRef(4.2);
+  const followRef = useRef(true);
+  const [followUser, setFollowUser] = useState(true);
+  const fetchSeqRef = useRef(0);
+
+  // Read the current viewport as a query string. Returns null when the view
+  // spans the whole world (or crosses the antimeridian): the server then
+  // returns territories globally instead of a broken bounding box.
+  const viewportQuery = useCallback(() => {
+    if (!map.current) return null;
+    const b = map.current.getBounds();
+    let west = b.getWest();
+    let east = b.getEast();
+    const south = Math.max(-85, b.getSouth());
+    const north = Math.min(85, b.getNorth());
+    if (!Number.isFinite(west) || !Number.isFinite(east)) return null;
+    if (east - west >= 340) return null;
+    west = ((west + 540) % 360) - 180;
+    east = ((east + 540) % 360) - 180;
+    if (east <= west) return null;
+    return `bounds=${south},${west},${north},${east}`;
+  }, []);
+
+  // Fetch territories inside the active viewport (or the whole world when
+  // zoomed out). Responses are sequenced so a slow request can never overwrite
+  // a newer viewport.
   const fetchVisibleCells = useCallback(async () => {
     if (!map.current) return;
+    const seq = ++fetchSeqRef.current;
+    const query = viewportQuery();
     try {
-      const bounds = map.current.getBounds();
-      const boundsStr = `${bounds.getSouth()},${bounds.getWest()},${bounds.getNorth()},${bounds.getEast()}`;
-      const { data } = await axios.get(`/api/territory/territories?bounds=${boundsStr}`);
+      const { data } = await axios.get(`/api/territory/territories${query ? `?${query}` : ''}`);
+      if (seq !== fetchSeqRef.current) return;
       setCells(data.cells || []);
     } catch (err) {
-      console.error('Error loading territories:', err);
+      if (seq === fetchSeqRef.current) console.error('Error loading territories:', err);
     }
-  }, []);
+  }, [viewportQuery]);
 
   const fetchActivities = useCallback(async () => {
     if (!map.current) return;
+    const query = viewportQuery();
     try {
-      const bounds = map.current.getBounds();
-      const boundsStr = `${bounds.getSouth()},${bounds.getWest()},${bounds.getNorth()},${bounds.getEast()}`;
-      const { data } = await axios.get(`/api/territory/activity?bounds=${boundsStr}`);
-      setActivities(data || []);
+      const { data } = await axios.get(`/api/territory/activity${query ? `?${query}` : ''}`);
+      setActivities(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Error loading activity feed:', err);
     }
-  }, []);
+  }, [viewportQuery]);
 
   const debounceTimerRef = useRef(null);
   const handleBoundsChange = useCallback(() => {
+    if (map.current) {
+      const z = map.current.getZoom();
+      viewZoomRef.current = z;
+      setViewZoom(z);
+    }
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
       fetchVisibleCells();
@@ -279,8 +390,10 @@ const Territories = ({ user, theme }) => {
     }, 300);
   }, [fetchVisibleCells, fetchActivities]);
 
-  // Recenter map camera on user's current live location
+  // Recenter map camera on user's current live location and re-enable follow.
   const recenterMap = useCallback(() => {
+    followRef.current = true;
+    setFollowUser(true);
     if (!map.current || !currentCoords) return;
     map.current.easeTo({
       center: [currentCoords.lng, currentCoords.lat],
@@ -288,6 +401,15 @@ const Territories = ({ user, theme }) => {
       duration: 1000
     });
   }, [currentCoords]);
+
+  // Zoom out to the whole planet. Territories claimed anywhere stay visible;
+  // the capture hint explains that capturing still needs street-level zoom.
+  const flyWorld = useCallback(() => {
+    followRef.current = false;
+    setFollowUser(false);
+    if (!map.current) return;
+    map.current.easeTo({ center: [10, 18], zoom: 1.6, pitch: 0, bearing: 0, duration: 1200 });
+  }, []);
 
   // Update active walked path drawing on the map
   useEffect(() => {
@@ -351,11 +473,16 @@ const Territories = ({ user, theme }) => {
 
     const cellFeatures = cellsRef.current.map(cell => {
       const coords = cell.boundary;
-      const isMe = cell.owner?._id === userRef.current?._id || cell.owner === userRef.current?._id;
+      const isMe = isOwnerMe(cell.owner, userRef.current);
       const color = getOwnerColor(cell.owner?._id || cell.owner, isMe);
       const cellId = cell._id || cell.cellId;
-      // Check if this cell is currently under attack (real-time)
-      const attack = attackedCellsRef.current?.get(cellId);
+      // Check if this cell is currently under attack (real-time). Entries
+      // older than 30 minutes are stale and no longer mark the cell.
+      let attack = attackedCellsRef.current?.get(cellId);
+      if (attack && Date.now() - (attack.ts || 0) > 30 * 60 * 1000) {
+        attackedCellsRef.current.delete(cellId);
+        attack = null;
+      }
       const underAttack = !!attack;
 
       return {
@@ -381,14 +508,14 @@ const Territories = ({ user, theme }) => {
     // Map individual borders
     const borderFeatures = cellsRef.current.map(cell => {
       const coords = cell.boundary;
-      const isMe = cell.owner?._id === userRef.current?._id || cell.owner === userRef.current?._id;
+      const isMe = isOwnerMe(cell.owner, userRef.current);
       const color = getOwnerColor(cell.owner?._id || cell.owner, isMe);
 
       return {
         type: 'Feature',
         properties: {
           ownerId: cell.owner?._id || cell.owner,
-          ownerName: cell.ownerName || 'Empire Owner',
+          ownerName: cell.ownerName || 'Territory owner',
           color: color
         },
         geometry: {
@@ -432,7 +559,7 @@ const Territories = ({ user, theme }) => {
       const ownerId = cell.owner?._id || cell.owner;
       const ownerName = cell.ownerName || cell.owner?.displayName || 'Unknown';
       const ownerImage = cell.ownerImage || cell.owner?.image;
-      const isMe = ownerId === userRef.current?._id;
+      const isMe = isOwnerMe(ownerId, userRef.current);
       const color = getOwnerColor(ownerId, isMe);
 
       if (territoryMarkersRef.current[cellId]) {
@@ -453,12 +580,13 @@ const Territories = ({ user, theme }) => {
           const fallback = document.createElement('div');
           fallback.className = 'territory-marker-fallback';
           fallback.style.backgroundColor = color;
+          fallback.style.color = readableInkOn(color);
           fallback.innerText = ownerName.charAt(0).toUpperCase();
           el.appendChild(fallback);
         }
 
         // escapeHtml() is required here: ownerName is user-controlled and setHTML
-        // writes raw HTML — an unescaped name would allow Stored XSS (CVE-class).
+        // writes raw HTML - an unescaped name would allow Stored XSS (CVE-class).
         const popup = new mapboxgl.Popup({ offset: 22, closeButton: false })
           .setHTML(`
                         <div style="font-family: 'Outfit', sans-serif; padding: 4px; text-align: center;">
@@ -494,7 +622,18 @@ const Territories = ({ user, theme }) => {
     });
   }, [cells]);
 
-  // Submit territory capture request
+  // ── capture + attack state machines ─────────────────────────
+  // The walked path lives in a ref so GPS callbacks never depend on a React
+  // state updater (side effects inside updaters double-fire under StrictMode).
+  const activePathRef = useRef([]);
+  const claimInFlightRef = useRef(false);
+
+  const setPath = useCallback((next) => {
+    activePathRef.current = next;
+    setActivePath(next);
+  }, []);
+
+  // Submit territory capture request. Returns true when the server accepted it.
   const submitClaim = useCallback(async (lat, lng, boundary, isSim = false) => {
     try {
       const { data } = await axios.post('/api/territory/claim', {
@@ -507,32 +646,71 @@ const Territories = ({ user, theme }) => {
       if (data.wasCaptured) {
         playConquestChime();
         triggerHapticFeedback();
-        setSuccessMsg(`✨ Successfully captured new territory!`);
-        setActivePath([]);
+        setSuccessMsg(data.message || 'Territory captured.');
         fetchUserStats();
       } else {
-        setSuccessMsg(data.message);
+        setSuccessMsg(data.message || 'Loop recorded.');
       }
       setTimeout(() => setSuccessMsg(''), 3500);
       fetchVisibleCells();
       fetchActivities();
+      return true;
     } catch (err) {
       console.error('Error claiming territory:', err);
       const msg = err.response?.data?.error || 'Failed to claim territory.';
       setErrorMsg(msg);
-      setTimeout(() => setErrorMsg(''), 4000);
+      setTimeout(() => setErrorMsg(''), 5000);
+      return false;
     }
   }, [fetchVisibleCells, fetchActivities, fetchUserStats]);
 
+  // Perimeter attack state. One ref is the source of truth so a lap is never
+  // submitted from a stale React closure.
+  const attackRef = useRef({ cell: null, checkpoints: [], visited: [], firstVisited: -1, laps: 0, submitting: false });
+
+  const resetAttack = useCallback((message) => {
+    attackRef.current = { cell: null, checkpoints: [], visited: [], firstVisited: -1, laps: 0, submitting: false };
+    setCurrentAttackCell(null);
+    setAttackCheckpoints([]);
+    setAttackVisitedCheckpoints([]);
+    setAttackLapsCompleted(0);
+    if (message) {
+      setErrorMsg(message);
+      setTimeout(() => setErrorMsg(''), 4000);
+    }
+  }, []);
+
+  const beginAttack = useCallback((territory) => {
+    const pts = Array.isArray(territory.boundary) ? territory.boundary.slice(0, -1) : [];
+    if (pts.length < 3) return;
+    attackRef.current = {
+      cell: territory,
+      checkpoints: pts,
+      visited: Array(pts.length).fill(false),
+      firstVisited: -1,
+      laps: 0,
+      submitting: false,
+    };
+    setCurrentAttackCell(territory);
+    setAttackCheckpoints(pts);
+    setAttackVisitedCheckpoints(Array(pts.length).fill(false));
+    setAttackLapsCompleted(0);
+    triggerHapticFeedback();
+    setSuccessMsg('Perimeter locked. Walk the full outline to log a lap.');
+    setTimeout(() => setSuccessMsg(''), 3500);
+  }, []);
+
   // Handle Attack Laps updates
-  const submitLapCompletion = useCallback(async (territory, lapCount, visited, isSim = false, coord = null) => {
+  const submitLapCompletion = useCallback(async (territory, visited, isSim = false, coord = null) => {
+    const st = attackRef.current;
+    if (st.submitting) return;
+    st.submitting = true;
     try {
       const attackerLat = coord ? coord[1] : currentCoords?.lat;
       const attackerLng = coord ? coord[0] : currentCoords?.lng;
 
       const { data } = await axios.post('/api/territory/attack/lap', {
         territoryId: territory._id,
-        lapsCompleted: lapCount,
         checkpointsVisited: visited,
         isSimulated: isSim,
         lat: attackerLat,
@@ -542,20 +720,20 @@ const Territories = ({ user, theme }) => {
       if (data.wasCaptured) {
         playConquestChime();
         triggerHapticFeedback();
-        setSuccessMsg('⭐ Territory Conquered!');
-        setCurrentAttackCell(null);
-        setAttackCheckpoints([]);
-        setAttackVisitedCheckpoints([]);
-        setAttackLapsCompleted(0);
-        setActivePath([]);
+        setSuccessMsg('Territory conquered. It is yours now.');
+        resetAttack();
+        setPath([]);
         fetchUserStats();
       } else {
         triggerHapticFeedback();
-        const serverLaps = data.lapsCompleted !== undefined ? data.lapsCompleted : lapCount;
-        setSuccessMsg(`Lap completed! Laps: ${serverLaps} / ${territory.defenseLevel}`);
+        const serverLaps = data.lapsCompleted !== undefined ? data.lapsCompleted : st.laps + 1;
+        st.laps = serverLaps;
+        // Reset checkpoint coverage for the next lap, from the ref (never stale).
+        st.visited = Array(st.checkpoints.length).fill(false);
+        st.firstVisited = -1;
         setAttackLapsCompleted(serverLaps);
-        // Reset checkpoints visited state for the next lap
-        setAttackVisitedCheckpoints(Array(attackCheckpoints.length).fill(false));
+        setAttackVisitedCheckpoints([...st.visited]);
+        setSuccessMsg(`Lap ${serverLaps} of ${territory.defenseLevel} logged. Keep walking.`);
       }
       setTimeout(() => setSuccessMsg(''), 4000);
       fetchVisibleCells();
@@ -564,130 +742,117 @@ const Territories = ({ user, theme }) => {
       console.error('Error recording lap:', err);
       const msg = err.response?.data?.error || 'Failed to record lap progress.';
       setErrorMsg(msg);
-      setTimeout(() => setErrorMsg(''), 4000);
+      setTimeout(() => setErrorMsg(''), 4500);
+    } finally {
+      attackRef.current.submitting = false;
     }
-  }, [attackCheckpoints.length, currentCoords, fetchVisibleCells, fetchActivities, fetchUserStats]);
+  }, [currentCoords, fetchVisibleCells, fetchActivities, fetchUserStats, resetAttack, setPath]);
 
-  // Attack tracker state updater
+  // Attack tracker: starts on a rival boundary, logs perimeter coverage, and
+  // submits a lap only when the full outline has been walked.
   const handleAttackMovement = useCallback((coord, isSim = false) => {
-    if (!currentAttackCell) {
-      // Scan for nearby rival territories
-      const rivalTerritory = cells.find(t => {
-        const isMe = t.owner?._id === userRef.current?._id || t.owner === userRef.current?._id;
-        if (isMe) return false;
+    const st = attackRef.current;
 
-        // Check if attacker is near any boundary vertex
-        return t.boundary.some(vertex => getDistance(coord, vertex) < 25);
-      });
-
-      if (rivalTerritory) {
-        setCurrentAttackCell(rivalTerritory);
-        const pts = rivalTerritory.boundary.slice(0, -1); // Exclude duplicate last coordinate
-        setAttackCheckpoints(pts);
-        setAttackVisitedCheckpoints(Array(pts.length).fill(false));
-        setAttackLapsCompleted(0);
-        triggerHapticFeedback();
-        setSuccessMsg(`Border aligned! Attack started around the perimeter...`);
-        setTimeout(() => setSuccessMsg(''), 3000);
-      }
-    } else {
-      // Check if player wandered too far from boundary outline
-      const isNear = currentAttackCell.boundary.some(vertex => getDistance(coord, vertex) < 40);
-      if (!isNear) {
-        setCurrentAttackCell(null);
-        setAttackCheckpoints([]);
-        setAttackVisitedCheckpoints([]);
-        setAttackLapsCompleted(0);
-        setErrorMsg('Attack cancelled: wandered too far from boundary.');
-        setTimeout(() => setErrorMsg(''), 3000);
-        return;
-      }
-
-      // Mark nearby checkpoints as visited
-      setAttackVisitedCheckpoints(prev => {
-        const nextCheckpoints = [...prev];
-        let changed = false;
-
-        attackCheckpoints.forEach((pt, idx) => {
-          if (getDistance(coord, pt) < 20) {
-            if (!nextCheckpoints[idx]) {
-              nextCheckpoints[idx] = true;
-              changed = true;
-            }
-          }
-        });
-
-        if (changed) {
-          const visitedCount = nextCheckpoints.filter(v => v).length;
-          const coverage = visitedCount / attackCheckpoints.length;
-
-          // Verify loop completion when >= 95% perimeter is covered and returned to first visited checkpoint
-          if (coverage >= 0.95) {
-            const firstVisitedIdx = nextCheckpoints.findIndex(v => v);
-            if (firstVisitedIdx !== -1 && getDistance(coord, attackCheckpoints[firstVisitedIdx]) < 20) {
-              // Lap finished
-              setTimeout(() => {
-                submitLapCompletion(currentAttackCell, attackLapsCompleted + 1, nextCheckpoints, isSim, coord);
-              }, 50);
-            }
-          }
+    if (!st.cell) {
+      // Find the nearest rival boundary vertex across every loaded territory.
+      let best = null;
+      let bestD = Infinity;
+      for (const t of cellsRef.current) {
+        if (!Array.isArray(t.boundary)) continue;
+        if (isOwnerMe(t.owner, userRef.current)) continue;
+        for (const vertex of t.boundary) {
+          const d = getDistance(coord, vertex);
+          if (d < bestD) { bestD = d; best = t; }
         }
-
-        return nextCheckpoints;
-      });
+      }
+      if (best && bestD < 25) beginAttack(best);
+      return;
     }
-  }, [cells, currentAttackCell, attackCheckpoints, attackLapsCompleted, submitLapCompletion]);
 
-  // Unified client track updater
-  const handleLocationUpdate = useCallback(async (lat, lng, isSim = false) => {
+    // Cancelled when the player leaves the perimeter corridor.
+    const near = st.cell.boundary.some((vertex) => getDistance(coord, vertex) < 45);
+    if (!near) {
+      resetAttack('Attack cancelled: you left the perimeter.');
+      return;
+    }
+
+    let changed = false;
+    st.checkpoints.forEach((pt, idx) => {
+      if (!st.visited[idx] && getDistance(coord, pt) < 22) {
+        st.visited[idx] = true;
+        if (st.firstVisited < 0) st.firstVisited = idx;
+        changed = true;
+      }
+    });
+    if (changed) setAttackVisitedCheckpoints([...st.visited]);
+
+    const visitedCount = st.visited.filter(Boolean).length;
+    const coverage = visitedCount / (st.checkpoints.length || 1);
+
+    /* Lap = 95% of the outline covered AND a return to the vertex where this
+       lap began. This must be evaluated on every fix, not only when a new
+       checkpoint is marked: the return trip usually does not visit a new
+       vertex, so keying it off `changed` meant a completed lap never fired. */
+    if (coverage >= 0.95) {
+      const firstVisitedIdx = st.firstVisited >= 0
+        ? st.firstVisited
+        : st.visited.findIndex(Boolean);
+      if (firstVisitedIdx !== -1 && getDistance(coord, st.checkpoints[firstVisitedIdx]) < 22) {
+        // Server validates each claimed checkpoint against the territory
+        // boundary, so send coordinates rather than the local boolean mask.
+        const visitedCoords = st.visited
+          .map((seen, idx) => (seen
+            ? { lat: st.checkpoints[idx][1], lng: st.checkpoints[idx][0] }
+            : null))
+          .filter(Boolean);
+        submitLapCompletion(st.cell, visitedCoords, isSim, coord);
+      }
+    }
+  }, [beginAttack, resetAttack, submitLapCompletion]);
+
+  // Unified client track updater. Runs from the GPS watch callback, so it must
+  // never depend on a state updater for side effects.
+  const handleLocationUpdate = useCallback((lat, lng, isSim = false) => {
     lastGpsTimeRef.current = Date.now();
     const coord = [lng, lat];
 
-    // Report location update to backend track log
-    try {
-      await axios.post('/api/territory/track', { lat, lng });
-    } catch (err) {
-      console.error('Error logging position tracker:', err);
+    // Report location update to backend track log (fire and forget).
+    axios.post('/api/territory/track', { lat, lng })
+      .catch((err) => console.error('Error logging position tracker:', err));
+
+    const prev = activePathRef.current;
+    if (prev.length > 0) {
+      const lastPoint = prev[prev.length - 1];
+      if (getDistance(lastPoint, coord) < 2) return; // ignore GPS jitter
+    }
+    // Hard safety cap so a forgotten session cannot grow without bound.
+    const nextPath = prev.length >= 4000 ? [coord] : [...prev, coord];
+    setPath(nextPath);
+
+    // Attack tracking takes priority over claiming a new loop.
+    handleAttackMovement(coord, isSim);
+    if (attackRef.current.cell || claimInFlightRef.current) return;
+
+    const loopResult = checkLoop(nextPath);
+    if (!loopResult) return;
+
+    if (loopResult.invalid) {
+      setErrorMsg(loopResult.invalid);
+      setTimeout(() => setErrorMsg(''), 5000);
+      setPath([coord]);
+      return;
     }
 
-    // Handle active path append
-    setActivePath(prevPath => {
-      if (prevPath.length > 0) {
-        const lastPoint = prevPath[prevPath.length - 1];
-        if (getDistance(lastPoint, coord) < 2) {
-          // Filter location jitter (less than 2m movement)
-          return prevPath;
-        }
-      }
-
-      const nextPath = [...prevPath, coord];
-
-      // If attacking, direct coordinate updates into battle validator
-      handleAttackMovement(coord, isSim);
-
-      // Check if user closed a new loop
-      const loopResult = checkLoop(nextPath);
-      if (loopResult && !currentAttackCell) {
-        const { loopCoords } = loopResult;
-        let lngSum = 0, latSum = 0;
-        loopCoords.forEach(c => { lngSum += c[0]; latSum += c[1]; });
-        const centroidLng = lngSum / loopCoords.length;
-        const centroidLat = latSum / loopCoords.length;
-
-        // Geometrically close loop boundaries
-        const closedLoop = [...loopCoords];
-        if (closedLoop.length > 0 && (closedLoop[0][0] !== closedLoop[closedLoop.length - 1][0] || closedLoop[0][1] !== closedLoop[closedLoop.length - 1][1])) {
-          closedLoop.push([closedLoop[0][0], closedLoop[0][1]]);
-        }
-
-        // Fire claim request
-        submitClaim(centroidLat, centroidLng, closedLoop, isSim);
-        return [];
-      }
-
-      return nextPath;
-    });
-  }, [currentAttackCell, handleAttackMovement, submitClaim]);
+    const ring = loopResult.loopCoords;
+    // Send the user's actual GPS fix, not the polygon centroid. The server
+    // verifies movement against this point and computes the centroid itself;
+    // using the centroid here made a valid loop look like a GPS jump when
+    // the centre of the shape was far from where the walk actually ended.
+    claimInFlightRef.current = true;
+    setPath([]);
+    submitClaim(lat, lng, ring, isSim)
+      .finally(() => { claimInFlightRef.current = false; });
+  }, [handleAttackMovement, setPath, submitClaim]);
 
   // WebSocket listeners for remote updates with mobile token auth
   const handleRemoteClaim = useCallback(() => { fetchVisibleCells(); }, [fetchVisibleCells]);
@@ -697,15 +862,22 @@ const Territories = ({ user, theme }) => {
     const coords = newActivity.location?.coordinates;
     if (!coords || coords.length < 2) return;
 
+    // Socket payloads do not carry an _id (REST activities do). Derive a
+    // stable key so React list rendering and duplicate detection both work.
+    const activity = {
+      ...newActivity,
+      _id: newActivity._id || newActivity.id ||
+        `${newActivity.cellId || newActivity.type || 'activity'}-${newActivity.createdAt || Date.now()}`,
+    };
     const isInside = bounds.contains([coords[0], coords[1]]);
     setActivities(prev => {
-      if (prev.some(act => act._id === newActivity._id)) return prev;
-      return isInside ? [newActivity, ...prev].slice(0, 25) : prev;
+      if (prev.some(act => act._id === activity._id)) return prev;
+      return isInside ? [activity, ...prev].slice(0, 25) : prev;
     });
   }, []);
 
   const handleStolenAlert = useCallback((data) => {
-    if (data.targetUserId === userRef.current?._id) {
+    if (data.targetUserId && String(data.targetUserId) === String(userIdOf(userRef.current))) {
       triggerHapticFeedback();
       setErrorMsg(data.message);
       setTimeout(() => setErrorMsg(''), 5000);
@@ -714,10 +886,9 @@ const Territories = ({ user, theme }) => {
 
   // ── Real-time attack progress ──
   // The server emits `attackProgress` on every lap of a territory attack.
-  // Previously NO client listened — the game felt dead because you couldn't see
+  // Previously NO client listened - the game felt dead because you couldn't see
   // attacks happening in real time. Now we track active attacks on cells and
   // surface a toast when YOUR territory is being attacked.
-  const attackedCellsRef = useRef(new Map()); // cellId → { attackerName, laps, requiredLaps, ts }
   const handleAttackProgress = useCallback((data) => {
     if (!data) return;
     const { territoryId, attackerName, lapsCompleted, requiredLaps, ownerId } = data;
@@ -731,12 +902,11 @@ const Territories = ({ user, theme }) => {
     // Force a redraw so the pulsing animation kicks in
     if (cellsRef.current.length) fetchVisibleCells();
     // If it's MY territory being attacked, surface a prominent toast
-    const isMine = ownerId && userRef.current?._id &&
-      String(ownerId) === String(userRef.current._id);
+    const isMine = isOwnerMe(ownerId, userRef.current);
     if (isMine && lapsCompleted === 1) {
       // Only toast on the FIRST lap to avoid spamming
       triggerHapticFeedback();
-      setErrorMsg(`⚠️ ${attackerName || 'Someone'} is attacking your territory! (${lapsCompleted}/${requiredLaps} laps)`);
+      setErrorMsg(`${attackerName || 'Someone'} is attacking your territory. ${lapsCompleted}/${requiredLaps} laps.`);
       setTimeout(() => setErrorMsg(''), 6000);
     }
   }, [fetchVisibleCells]);
@@ -831,10 +1001,8 @@ const Territories = ({ user, theme }) => {
       stopSilentAudio();
 
       setIsTracking(false);
-      setActivePath([]);
-      setCurrentAttackCell(null);
-      setAttackCheckpoints([]);
-      setAttackVisitedCheckpoints([]);
+      setPath([]);
+      resetAttack();
     } else {
       if (!navigator.geolocation) {
         setErrorMsg('Geolocation is not supported by your browser. Try Chrome or Safari.');
@@ -843,7 +1011,8 @@ const Territories = ({ user, theme }) => {
 
       setErrorMsg('');
       setIsTracking(true);
-      setActivePath([]);
+      setPath([]);
+      resetAttack();
 
       // Start screen wake lock & silent audio keep-alive for background running
       requestWakeLock();
@@ -858,7 +1027,7 @@ const Territories = ({ user, theme }) => {
         } else if (err.code === 2) {
           setErrorMsg('GPS signal unavailable. Make sure your device GPS is enabled and try again.');
         } else if (err.code === 3) {
-          // Timeout — don't stop tracking, retry with lower accuracy
+          // Timeout - don't stop tracking, retry with lower accuracy
           console.warn('GPS timeout, retrying with lower accuracy...');
           if (watchIdRef.current !== null) {
             navigator.geolocation.clearWatch(watchIdRef.current);
@@ -871,7 +1040,7 @@ const Territories = ({ user, theme }) => {
               setCurrentCoords({ lat: latitude, lng: longitude });
               updateOrCreateUserMarker(latitude, longitude);
               handleLocationUpdate(latitude, longitude, false);
-              if (map.current) {
+              if (map.current && followRef.current) {
                 map.current.easeTo({ center: [longitude, latitude], zoom: 17.5 });
               }
             },
@@ -900,7 +1069,7 @@ const Territories = ({ user, theme }) => {
           updateOrCreateUserMarker(latitude, longitude);
           handleLocationUpdate(latitude, longitude, false);
 
-          if (map.current) {
+          if (map.current && followRef.current) {
             map.current.easeTo({ center: [longitude, latitude], zoom: 17.5 });
           }
         },
@@ -1016,12 +1185,35 @@ const Territories = ({ user, theme }) => {
         ? [userRef.current.lastCoords.lng, userRef.current.lastCoords.lat]
         : (user?.lastCoords ? [user.lastCoords.lng, user.lastCoords.lat] : [78.9629, 20.5937]),
       zoom: userRef.current?.lastCoords || user?.lastCoords ? 13 : 4.2,
+      minZoom: 1,
+      maxZoom: 19,
       pitch: 0,
       bearing: 0,
+      renderWorldCopies: true,
+      worldCopyJump: true,
       attributionControl: false
     });
 
+    map.current.addControl(new mapboxgl.AttributionControl({ compact: true }), 'bottom-right');
+    map.current.on('error', () => {
+      // A failed style request otherwise leaves a blank map with working zoom
+      // buttons and no explanation. Ignore isolated tile errors after load.
+      if (!map.current?.isStyleLoaded()) {
+        setMapErrorMsg('The map could not load. Check your connection and map configuration, then reload.');
+      }
+    });
+
     map.current.addControl(new mapboxgl.NavigationControl(), 'top-right');
+
+    // Any direct manipulation releases the camera from the GPS follow lock, so
+    // zooming out to the world view is never yanked back by the next fix.
+    const releaseFollow = () => {
+      if (!followRef.current) return;
+      followRef.current = false;
+      setFollowUser(false);
+    };
+    map.current.on('dragstart', releaseFollow);
+    map.current.on('zoomstart', (e) => { if (e && e.originalEvent) releaseFollow(); });
 
     // Map initialization and user location
     const requestInitialLocation = () => {
@@ -1032,7 +1224,7 @@ const Territories = ({ user, theme }) => {
           const data = await response.json();
           if (data && data.loc) {
             const [latitude, longitude] = data.loc.split(',').map(Number);
-            if (map.current) {
+            if (map.current && followRef.current) {
               map.current.flyTo({ center: [longitude, latitude], zoom: 17.5, speed: 1.2 });
             }
             setCurrentCoords({ lat: latitude, lng: longitude });
@@ -1047,7 +1239,7 @@ const Territories = ({ user, theme }) => {
         navigator.geolocation.getCurrentPosition(
           (position) => {
             const { latitude, longitude } = position.coords;
-            if (map.current) {
+            if (map.current && followRef.current) {
               map.current.flyTo({ center: [longitude, latitude], zoom: 17.5, speed: 1.2 });
             }
             setCurrentCoords({ lat: latitude, lng: longitude });
@@ -1065,6 +1257,7 @@ const Territories = ({ user, theme }) => {
     };
 
     map.current.on('load', () => {
+      setMapErrorMsg('');
       requestInitialLocation();
       if (handleBoundsChangeRef.current) {
         handleBoundsChangeRef.current();
@@ -1105,7 +1298,7 @@ const Territories = ({ user, theme }) => {
         });
       }
 
-      // 2b. Attack overlay — bright red pulsing fill for cells currently under attack.
+      // 2b. Attack overlay - bright red pulsing fill for cells currently under attack.
       // Sits on top of grid-cells-fill so the warning reads clearly even on dark themes.
       if (!map.current.getLayer('grid-cells-attack')) {
         map.current.addLayer({
@@ -1204,7 +1397,10 @@ const Territories = ({ user, theme }) => {
           persists in localStorage, only shows once per device. */}
       <TerritoryOnboarding user={user} />
 
-      {/* ── FLOATING MOBILE ACTION BAR (High-visibility, 1-tap GPS & Recenter controls) ── */}
+      {/* ── FLOATING MOBILE ACTION BAR (High-visibility, 1-tap GPS & Recenter controls) ──
+          Hidden while the stats drawer is open: the drawer has its own GPS CTA, and
+          the fixed bar used to sit on top of the last feed rows. */}
+      {!mobileExpanded && (
       <div className="territory-floating-mobile-bar">
         {/* Main GPS Toggle */}
         <button
@@ -1243,6 +1439,21 @@ const Territories = ({ user, theme }) => {
           </svg>
         </button>
 
+        {/* World view toggle */}
+        <button
+          type="button"
+          className={`floating-tool-btn ${viewZoom < 3 ? 'active' : ''}`}
+          onClick={flyWorld}
+          title="World view: see every captured territory"
+          aria-label="World view"
+        >
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3 12h18" />
+            <path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z" />
+          </svg>
+        </button>
+
         {/* Stats Drawer Toggle Button */}
         <button
           type="button"
@@ -1258,6 +1469,7 @@ const Territories = ({ user, theme }) => {
           </svg>
         </button>
       </div>
+      )}
 
       <div className={`territory-sidebar ${mobileExpanded ? 'mobile-expanded' : ''}`}>
         {/* Drag Handle */}
@@ -1278,7 +1490,7 @@ const Territories = ({ user, theme }) => {
                   <line x1="9" y1="3" x2="9" y2="18" />
                   <line x1="15" y1="6" x2="15" y2="21" />
                 </svg>
-                <span>Territory</span>
+                <span>Capture Territory</span>
               </div>
             )}
             {wakeLockActive && isTracking && (
@@ -1295,7 +1507,7 @@ const Territories = ({ user, theme }) => {
           </div>
 
           {/* Quick stats pill */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'rgba(16,185,129,0.08)', borderRadius: 12, padding: '4px 8px', border: '1px solid rgba(16,185,129,0.15)', flexShrink: 0 }}>
+          <div className="qm-stat" style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'rgba(16,185,129,0.08)', borderRadius: 12, padding: '4px 8px', border: '1px solid rgba(16,185,129,0.15)', flexShrink: 0 }}>
             <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--primary, #10b981)' }}>
               {(userStats.areaOwned || 0).toFixed(2)}
             </span>
@@ -1304,6 +1516,7 @@ const Territories = ({ user, theme }) => {
 
           {/* Tracking toggle button */}
           <button
+            className="qm-toggle"
             onClick={(e) => { e.stopPropagation(); toggleTracking(); }}
             style={{
               height: 36,
@@ -1311,8 +1524,8 @@ const Territories = ({ user, theme }) => {
               borderRadius: 12,
               border: 'none',
               background: isTracking
-                ? 'linear-gradient(135deg, #ef4444, #dc2626)'
-                : 'linear-gradient(135deg, #10b981, #059669)',
+                ? 'linear-gradient(135deg, #dc2626, #b91c1c)'
+                : 'linear-gradient(135deg, #3B6647, #2D5334)',
               color: 'white',
               fontSize: '0.8rem',
               fontWeight: 800,
@@ -1327,21 +1540,22 @@ const Territories = ({ user, theme }) => {
               flexShrink: 0,
             }}
           >
-            {isTracking ? '⏹ Stop' : '▶ Start GPS'}
+            {isTracking
+              ? <><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg> Stop</>
+              : <><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> Start GPS</>}
           </button>
         </div>
 
         {/* ── CONTENT (shown when expanded) ── */}
         <div className="territory-mobile-content">
 
-          {/* Desktop Header */}
-          <div className="territory-header-row" style={{ marginBottom: 18 }}>
+          {/* Header */}
+          <div className="territory-header-row">
             <div className="territory-header">
-              <h2 style={{ margin: '0 0 4px', fontSize: '1.75rem', fontWeight: 900, fontFamily: "'Outfit', sans-serif", letterSpacing: '-0.03em', color: 'var(--text-primary, #0f172a)' }}>
-                Territory Empire
-              </h2>
-              <p className="subtitle" style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary, #64748b)', fontWeight: 500 }}>
-                Carve out your green empire by walking closed loops along roads and paths.
+              <span className="territory-eyebrow">Territory</span>
+              <h2>Claim territory</h2>
+              <p className="subtitle">
+                Walk, run or ride a closed loop. GPS traces the outline and the map keeps it.
               </p>
             </div>
           </div>
@@ -1349,76 +1563,34 @@ const Territories = ({ user, theme }) => {
           {errorMsg && <div className="alert-box error">{errorMsg}</div>}
           {successMsg && <div className="alert-box success">{successMsg}</div>}
 
-          {/* Background Running Mode Status Banner */}
           {isTracking && (
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(16,185,129,0.12), rgba(14,165,233,0.06))',
-              border: '1.5px solid rgba(16,185,129,0.3)',
-              borderRadius: 18,
-              padding: '12px 14px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 16,
-              boxShadow: '0 4px 14px rgba(16,185,129,0.08)'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(16,185,129,0.15)', color: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor" fillOpacity="0.3" />
-                  </svg>
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                    Background GPS Tracking Active
-                  </div>
-                  <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-                    {wakeLockActive ? 'Running Mode • Screen Kept Awake' : 'Running in background'}
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'rgba(16,185,129,0.2)', color: 'var(--primary)', padding: '3px 8px', borderRadius: 999, fontSize: '0.72rem', fontWeight: 800 }}>
-                {activePath.length} pts
+            <div className="territory-live">
+              <span className="territory-live-dot" aria-hidden="true" />
+              <div className="territory-live-copy">
+                <strong>GPS tracking</strong>
+                <span>
+                  {wakeLockActive ? 'Screen kept awake' : 'Recording your route'}
+                  {` · ${activePath.length} point${activePath.length === 1 ? '' : 's'}`}
+                </span>
               </div>
             </div>
           )}
 
-          {/* Empire Telemetry Dashboard Cards */}
-          <div className="info-widgets" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 20 }}>
-            <div className="widget" style={{
-              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(16, 185, 129, 0.03))',
-              border: '1.5px solid rgba(16, 185, 129, 0.25)',
-              borderRadius: 18, padding: '14px 12px', textAlign: 'center',
-              boxShadow: '0 4px 14px rgba(16,185,129,0.08)'
-            }}>
-              <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--primary, #10b981)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 }}>Area (km²)</div>
-              <span className="value" style={{ fontSize: '1.45rem', fontWeight: 900, color: 'var(--text-primary, #0f172a)', fontFamily: "'Outfit', sans-serif" }}>
-                {(userStats.areaOwned || 0).toFixed(3)}
+          <div className="territory-ledger" aria-label="Territory summary">
+            <div className="territory-ledger-cell">
+              <span className="territory-ledger-label">Area</span>
+              <span className="territory-ledger-value">
+                {(userStats.areaOwned || 0).toFixed(3)}<em>km²</em>
               </span>
             </div>
-
-            <div className="widget" style={{
-              background: 'linear-gradient(135deg, rgba(14, 165, 233, 0.12), rgba(14, 165, 233, 0.03))',
-              border: '1.5px solid rgba(14, 165, 233, 0.25)',
-              borderRadius: 18, padding: '14px 12px', textAlign: 'center',
-              boxShadow: '0 4px 14px rgba(14,165,233,0.08)'
-            }}>
-              <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0ea5e9', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 }}>Empire Score</div>
-              <span className="value" style={{ fontSize: '1.45rem', fontWeight: 900, color: '#0ea5e9', fontFamily: "'Outfit', sans-serif" }}>
-                {userStats.empireScore || 0}
-              </span>
+            <div className="territory-ledger-cell score">
+              <span className="territory-ledger-label">Score</span>
+              <span className="territory-ledger-value">{userStats.empireScore || 0}</span>
             </div>
-
-            <div className="widget" style={{
-              background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(245, 158, 11, 0.03))',
-              border: '1.5px solid rgba(245, 158, 11, 0.25)',
-              borderRadius: 18, padding: '14px 12px', textAlign: 'center',
-              boxShadow: '0 4px 14px rgba(245,158,11,0.08)'
-            }}>
-              <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 }}>Territories</div>
-              <span className="value" style={{ fontSize: '1.45rem', fontWeight: 900, color: '#f59e0b', fontFamily: "'Outfit', sans-serif" }}>
-                {cells.filter(c => c.owner === user?._id || c.owner?._id === user?._id).length}
+            <div className="territory-ledger-cell">
+              <span className="territory-ledger-label">Held</span>
+              <span className="territory-ledger-value">
+                {cells.filter(c => isOwnerMe(c.owner, user)).length}
               </span>
             </div>
           </div>
@@ -1440,7 +1612,9 @@ const Territories = ({ user, theme }) => {
                   </div>
                   <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 900, fontFamily: "'Outfit', sans-serif" }}>Territory Profile</h4>
                 </div>
-                <button onClick={() => setInspectedCell(null)} className="close-inspect-btn" style={{ border: 'none', background: 'rgba(0,0,0,0.05)', borderRadius: '50%', width: 28, height: 28, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800 }}>✕</button>
+                <button onClick={() => setInspectedCell(null)} className="close-inspect-btn" aria-label="Close" style={{ border: 'none', background: 'rgba(0,0,0,0.05)', borderRadius: '50%', width: 28, height: 28, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary, #64748b)' }}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
               </div>
 
               <div className="owner-profile-summary" style={{ marginBottom: 14 }}>
@@ -1448,7 +1622,7 @@ const Territories = ({ user, theme }) => {
                   {inspectedCell.owner.image ? (
                     <img src={inspectedCell.owner.image} alt={inspectedCell.owner.displayName} className="profile-large-avatar" style={{ width: 44, height: 44, borderRadius: '50%', border: '2px solid #10b981' }} />
                   ) : (
-                    <div className="profile-large-avatar-fallback" style={{ width: 44, height: 44, borderRadius: '50%', background: 'linear-gradient(135deg, #10b981, #059669)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '1.1rem' }}>
+                    <div className="profile-large-avatar-fallback" style={{ width: 44, height: 44, borderRadius: '50%', background: 'linear-gradient(135deg, #3B6647, #2D5334)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '1.1rem' }}>
                       {inspectedCell.owner.displayName?.charAt(0).toUpperCase()}
                     </div>
                   )}
@@ -1532,109 +1706,93 @@ const Territories = ({ user, theme }) => {
 
           {/* Active Walk Path Tracker */}
           {activePath.length > 0 && !currentAttackCell && (
-            <div className="capture-progress-widget" style={{ borderRadius: 20, padding: '14px 18px', marginBottom: 16, background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(16, 185, 129, 0.02))', border: '1.5px solid #10b981', boxShadow: '0 8px 24px rgba(16,185,129,0.12)' }}>
-              <div className="loader-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ color: '#10b981', fontWeight: 900, display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.92rem' }}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
-                  Tracing Closed Loop
-                </span>
-                <strong style={{ color: '#10b981', fontSize: '0.92rem' }}>{activePath.length} points</strong>
+            <div className="territory-path">
+              <div className="territory-path-head">
+                <span>Tracing loop</span>
+                <span className="territory-path-count">{activePath.length} point{activePath.length === 1 ? '' : 's'}</span>
               </div>
-              <span className="cell-id-sub mono" style={{ display: 'block', marginTop: 4, color: '#059669', fontSize: '0.8rem', fontWeight: 600 }}>
-                Return near starting point to claim spatial hex!
-              </span>
+              <p>Return to where you started to close the shape.</p>
             </div>
           )}
 
-          {/* Empty State Banner */}
-          {(!userStats || userStats.areaOwned === 0) && (
-            <div style={{
-              background: 'var(--bg-input, #F3EFE8)',
-              border: '1.5px solid var(--border-color, #EAE4DA)',
-              borderRadius: 20,
-              padding: '20px 16px',
-              textAlign: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 16
-            }}>
-              <div style={{
-                width: 44,
-                height: 44,
-                borderRadius: '50%',
-                background: 'var(--primary-soft, #E8EFE9)',
-                color: 'var(--primary, #4A7C59)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
-                  <line x1="9" y1="3" x2="9" y2="18" /><line x1="15" y1="6" x2="15" y2="21" />
-                </svg>
-              </div>
-              <div style={{ fontWeight: 800, color: 'var(--text-primary, #1C281F)', fontSize: '0.95rem' }}>
-                No territory claimed yet!
-              </div>
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary, #5F7163)', lineHeight: 1.4, maxWidth: 280 }}>
-                Step outside and start moving to claim your first hex cell.
-              </div>
-            </div>
+          {(!userStats || userStats.areaOwned === 0) && activePath.length === 0 && (
+            <p className="territory-empty">
+              No territory yet — start GPS and walk a closed loop to claim your first one.
+            </p>
           )}
 
           {/* Action Controls */}
           <div className="controls-section" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button
+                type="button"
+                onClick={flyWorld}
+                className={`capture-mode-btn ${viewZoom < 3 ? 'active' : ''}`}
+                title="World view: see every captured territory"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3 12h18" />
+                  <path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z" />
+                </svg>
+                World view
+              </button>
+              <button
+                type="button"
+                onClick={recenterMap}
+                className={`capture-mode-btn ${followUser && viewZoom > 14 ? 'active' : ''}`}
+                title="Follow my GPS position"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="7" />
+                  <line x1="12" y1="1" x2="12" y2="5" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <line x1="1" y1="12" x2="5" y2="12" />
+                  <line x1="19" y1="12" x2="23" y2="12" />
+                </svg>
+                Follow GPS
+              </button>
+            </div>
+
+            {viewZoom < 13 && (
+              <div className="capture-zoom-hint">
+                World view is for exploring. Zoom to street level to capture a loop with GPS.
+              </div>
+            )}
+
             <button
               onClick={toggleTracking}
-              className={`btn ${isTracking ? 'btn-danger' : 'btn-primary'} btn-full`}
-              style={{
-                height: 48,
-                borderRadius: 9999,
-                fontSize: '0.92rem',
-                fontWeight: 800,
-                background: isTracking ? '#DC2626' : 'var(--primary, #4A7C59)',
-                color: '#FFFFFF',
-                border: 'none',
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                boxShadow: isTracking ? '0 4px 14px rgba(220,38,38,0.3)' : '0 4px 14px var(--primary-glow)',
-                transition: 'all 0.2s ease'
-              }}
+              className={`territory-cta ${isTracking ? 'is-live' : ''}`}
             >
               {isTracking ? (
                 <>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
-                  Stop GPS Conquest
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+                  Stop GPS
                 </>
               ) : (
                 <>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
-                  Start GPS Conquest
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
+                  Start GPS
                 </>
               )}
             </button>
 
             {activePath.length > 0 && (
               <button
-                onClick={() => setActivePath([])}
-                className="btn btn-outline btn-full"
-                style={{ border: '1.5px dashed var(--border-color)', color: 'var(--text-secondary)', background: 'transparent', height: 44, borderRadius: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+                onClick={() => setPath([])}
+                className="territory-clear"
               >
-                Clear Active Path ({activePath.length} points)
+                Clear current path
               </button>
             )}
           </div>
 
           {/* Viewport Activity Feed */}
           <div className="activity-feed-section">
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 900, fontFamily: "'Outfit', sans-serif", margin: '0 0 12px', color: 'var(--text-primary)' }}>Nearby Conquest Feed</h3>
-            <div className="activity-feed-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="activity-feed-head">
+              <h3>Nearby activity</h3>
+            </div>
+            <div className="activity-feed-list">
               {activities.map(act => (
                 <div key={act._id} className="activity-feed-item">
                   {act.userImage ? (
@@ -1645,19 +1803,17 @@ const Territories = ({ user, theme }) => {
                     </div>
                   )}
                   <div className="act-content">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-primary)' }}>{act.userName}</span>
+                    <div className="act-row">
+                      <span className="act-name">{act.userName}</span>
                       <span className="act-time">
                         {new Date(act.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>
-                    <p className="act-message" style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 500, lineHeight: 1.4, wordBreak: 'break-word', whiteSpace: 'normal' }}>
-                      {act.message}
-                    </p>
+                    <p className="act-message">{act.message}</p>
                   </div>
                 </div>
               ))}
-              {activities.length === 0 && <p className="empty" style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center', padding: '12px 0' }}>No recent territory captures nearby.</p>}
+              {activities.length === 0 && <p className="activity-feed-empty">No captures nearby yet.</p>}
             </div>
           </div>
 
@@ -1665,6 +1821,15 @@ const Territories = ({ user, theme }) => {
       </div>
 
       <div className="map-view-container" style={{ position: 'relative' }} ref={mapContainer}>
+        {mapErrorMsg && !noMapToken && (
+          <div role="status" style={{
+            position: 'absolute', inset: 0, zIndex: 4, display: 'grid', placeItems: 'center',
+            padding: 24, textAlign: 'center', color: '#52645a', background: 'rgba(248,246,240,.92)',
+            fontWeight: 600,
+          }}>
+            {mapErrorMsg}
+          </div>
+        )}
         {noMapToken && (
           <div style={{
             position: 'absolute', inset: 0, zIndex: 5, display: 'flex', alignItems: 'center',
@@ -1673,7 +1838,7 @@ const Territories = ({ user, theme }) => {
           }}>
             <div>
               <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 8 }}>Map not configured</div>
-              <div style={{ fontSize: 14, opacity: .85 }}>Set <b>REACT_APP_MAPBOX_API_KEY</b> to enable live maps.<br />You can still try the <b>TERRA</b> recorder, which includes its own free map fallback.</div>
+              <div style={{ fontSize: 14, opacity: .85 }}>Set <b>REACT_APP_MAPBOX_API_KEY</b> to enable live maps.<br />You can still try the <b>ROAM</b> recorder, which includes its own free map fallback.</div>
             </div>
           </div>
         )}

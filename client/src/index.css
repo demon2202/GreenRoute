@@ -1,4 +1,4 @@
-/* Fonts are loaded via <link> in public/index.html (faster than @import —
+/* Fonts are loaded via <link> in public/index.html (faster than @import -
    @import is render-blocking and forces an extra round trip). */
 
 *,
@@ -27,14 +27,14 @@
   /* Borders */
   --border-color: #EAE4DA;
   --border-light: #F2EDE4;
-  --border-focus: #4A7C59;
+  --border-focus: #3B6647;
 
   /* Text */
   --text-primary: #1C281F;
-  --text-secondary: #5F7163;
-  --text-light: #7E9283;
-  --text-muted: #95A599;
-  --text-placeholder: #B2BFB5;
+  --text-secondary: #4F6256;
+  --text-light: #5A6D60;
+  --text-muted: #55685B;
+  --text-placeholder: #5E7065;
   --text-inverse: #FFFFFF;
 
   /* Brand greens (Tactile Forest Sage) */
@@ -51,8 +51,8 @@
   --green-950: #0E2012;
 
   /* Semantic */
-  --primary: #4A7C59;
-  --primary-hover: #3B6647;
+  --primary: #3B6647;
+  --primary-hover: #2D5334;
   --primary-light: #5B8E6A;
   --primary-soft: #E8EFE9;
   --primary-xlight: #EAF1EB;
@@ -131,9 +131,9 @@
   /* Text */
   --text-primary: #EDF4EE;
   --text-secondary: #9DB3A3;
-  --text-light: #7B9181;
-  --text-muted: #5B6F61;
-  --text-placeholder: #45574A;
+  --text-light: #8A9F91;
+  --text-muted: #91A697;
+  --text-placeholder: #8A9F91;
   --text-inverse: #111714;
 
   /* Green Brand Palette */
@@ -183,7 +183,7 @@
    BASE
 ══════════════════════════════════════════════════════════ */
 html {
-  font-size: 16px;
+  font-size: 17px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -191,7 +191,7 @@ html {
 }
 
 body {
-  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: 'Outfit', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   background: var(--bg-primary);
   color: var(--text-primary);
   line-height: 1.55;
@@ -205,7 +205,7 @@ body {
 }
 
 .font-sans {
-  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-family: 'Outfit', sans-serif;
 }
 
 .font-display {
@@ -254,11 +254,12 @@ h2,
 h3,
 h4,
 h5 {
-  font-family: 'Newsreader', 'Plus Jakarta Sans', Georgia, serif;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  line-height: 1.2;
+  font-family: 'Newsreader', 'Outfit', Georgia, serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   color: var(--text-primary);
+  text-wrap: balance;
 }
 
 h1 {
@@ -278,7 +279,7 @@ h3 {
 
 h4 {
   font-size: 1rem;
-  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-family: 'Outfit', sans-serif;
   font-weight: 600;
 }
 
@@ -303,8 +304,8 @@ a:hover {
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
-  border-radius: var(--r-xl);
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--r-lg);
+  box-shadow: none;
   transition: box-shadow var(--dur-normal) var(--ease-smooth),
     border-color var(--dur-normal) var(--ease-smooth),
     transform var(--dur-normal) var(--ease-smooth);
@@ -380,14 +381,15 @@ a:hover {
 
 /* Primary */
 .btn-primary {
-  background: linear-gradient(135deg, var(--green-600) 0%, var(--green-500) 100%);
+  background: var(--green-700);
   color: #fff;
-  box-shadow: var(--shadow-green), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn-primary:hover:not(:disabled) {
+  background: var(--green-800);
   transform: translateY(-1px);
-  box-shadow: var(--shadow-green-lg), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  box-shadow: var(--shadow-md);
 }
 
 .btn-primary:active:not(:disabled) {
@@ -511,7 +513,7 @@ a:hover {
    INPUTS
 ══════════════════════════════════════════════════════════ */
 .input,
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"])),
 select,
 textarea {
   width: 100%;
@@ -710,7 +712,7 @@ select {
 
 .tag.active {
   background: var(--primary);
-  color: #fff;
+  color: var(--text-inverse, #fff);
   border-color: var(--primary);
   box-shadow: var(--shadow-green);
 }
@@ -739,7 +741,7 @@ select {
 }
 
 /* ══════════════════════════════════════════════════════════
-   LOGIN PAGE  — Premium split layout
+   LOGIN PAGE  - Premium split layout
 ══════════════════════════════════════════════════════════ */
 /* Update the main grid */
 .login-page {
