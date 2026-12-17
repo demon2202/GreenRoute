@@ -4178,7 +4178,7 @@ const fetchAqi = async (lat, lon) => {
                         origin and destination, with Home/Work/Recent shortcuts. */}
                     <div className="rp-search">
                       <div className="rp-search-head">
-                        <span className="rp-search-title">Where to?</span>
+                        <span className="rp-search-title">{origin ? 'Where to?' : 'Where from?'}</span>
                         <span className="rp-search-kicker">Compare modes</span>
                       </div>
 
