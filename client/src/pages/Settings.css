@@ -120,7 +120,8 @@
 }
 
 .settings-identity-copy span {
-  font-size: 0.84rem;
+  font-size: 0.78rem;
+  line-height: 1.4;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
@@ -152,38 +153,10 @@
   margin-bottom: 1.1rem;
 }
 
-.settings-profile-facts {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  border-top: 1px solid var(--border-light);
-}
-
-.settings-profile-facts > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.55rem 0;
-  border-bottom: 1px solid var(--border-light);
-}
-
-.settings-profile-facts dt {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-
-.settings-profile-facts dd {
-  margin: 0;
-  min-width: 0;
-  font-size: 0.86rem;
-  color: var(--text-primary);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
 .settings-profile-note {
   margin: 0.9rem 0 0;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border-light);
   font-size: 0.8rem;
   line-height: 1.5;
   color: var(--text-secondary);
@@ -211,7 +184,7 @@
 
 .settings-form-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
   gap: 1.1rem;
 }
 
@@ -230,6 +203,8 @@
 }
 
 .settings-field input {
+  width: 100%;
+  min-width: 0;
   height: 42px;
   padding: 0 0.8rem;
   border: 1px solid var(--border-color);
@@ -237,7 +212,7 @@
   background: var(--bg-input);
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.94rem;
+  font-size: 0.9rem;
   outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
