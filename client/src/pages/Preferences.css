@@ -30,15 +30,6 @@
 
 .pref-head-copy { max-width: 62ch; }
 
-.pref-eyebrow {
-  margin: 0 0 0.4rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
 .pref-head h1 {
   margin: 0;
   font-family: 'Newsreader', Georgia, serif;
@@ -625,7 +616,6 @@
   animation: prefPulse 1.4s ease-in-out infinite;
 }
 
-.pref-sk-kicker { width: 100px; height: 9px; }
 .pref-sk-title { width: min(300px, 55%); height: 42px; }
 .pref-sk-sub { width: min(520px, 80%); height: 12px; margin-bottom: 1.2rem; }
 .pref-sk-row { height: 64px; border-radius: 0; border-bottom: 1px solid var(--border-light); }

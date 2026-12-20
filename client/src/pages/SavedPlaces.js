@@ -367,7 +367,6 @@ const SavedPlaces = ({ user }) => {
       <div className="sp-shell">
         <header className="sp-head">
           <div className="sp-head-copy">
-            <p className="sp-eyebrow">Saved places</p>
             <h1>Places worth returning to</h1>
             <p className="sp-sub">
               The addresses you use often, kept ready for the next route home,

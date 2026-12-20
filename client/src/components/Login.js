@@ -274,7 +274,6 @@ const Login = ({ onLogin }) => {
           </div>
 
           <header className="auth-head">
-            <p className="auth-eyebrow">GreenRoute account</p>
             <h2>{isSignup ? 'Create yours.' : 'Sign in.'}</h2>
             <p className="auth-sub">
               {isSignup
@@ -479,22 +478,11 @@ const Login = ({ onLogin }) => {
         }
 
         .auth-kicker {
-          display: flex;
-          align-items: center;
-          gap: 12px;
           margin: -1.6rem 0 0;
-          font-size: 0.75rem;
+          font-size: 0.8rem;
           font-weight: 500;
-          letter-spacing: 0.08em;
-          text-transform: uppercase;
+          letter-spacing: 0.01em;
           color: rgba(214, 235, 218, 0.74);
-        }
-
-        .auth-kicker::before {
-          content: '';
-          width: 34px;
-          height: 1px;
-          background: rgba(214, 235, 218, 0.55);
         }
 
         .auth-visual-copy h1 {
@@ -561,14 +549,6 @@ const Login = ({ onLogin }) => {
         }
 
         .auth-mobile-brand { display: none; }
-
-        .auth-eyebrow {
-          margin: 0 0 0.85rem;
-          font-size: 0.72rem;
-          font-weight: 600;
-          letter-spacing: 0.02em;
-          color: #56655a;
-        }
 
         .auth-head h2 {
           margin: 0;
@@ -830,7 +810,7 @@ const Login = ({ onLogin }) => {
 
           .auth-visual-inner { gap: 6px; }
           .auth-visual-copy { margin-top: auto; }
-          .auth-kicker { margin: 0; font-size: 0.72rem; letter-spacing: 0.06em; }
+          .auth-kicker { margin: 0; font-size: 0.75rem; letter-spacing: 0.01em; }
 
           .auth-visual-copy h1 {
             font-size: clamp(1.9rem, 6vw, 2.6rem);

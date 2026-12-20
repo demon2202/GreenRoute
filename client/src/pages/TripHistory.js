@@ -342,7 +342,6 @@ const TripHistory = ({ user }) => {
       <div className="history-shell">
         <header className="history-header">
           <div className="history-heading">
-            <p className="history-eyebrow">Your archive</p>
             <h1>Trip history</h1>
             <p className="history-sub">
               Every route you have logged, and the carbon it kept out of the air.
@@ -566,15 +565,6 @@ const TripHistory = ({ user }) => {
           flex-wrap: wrap;
           padding-bottom: 1.4rem;
           border-bottom: 1px solid var(--border-color);
-        }
-
-        .history-eyebrow {
-          margin: 0 0 0.4rem;
-          font-size: 0.75rem;
-          font-weight: 600;
-          letter-spacing: 0.08em;
-          text-transform: uppercase;
-          color: var(--text-muted, #95A599);
         }
 
         .history-heading h1 {

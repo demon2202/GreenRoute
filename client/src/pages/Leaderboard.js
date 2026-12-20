@@ -247,7 +247,6 @@ const Leaderboard = ({ user }) => {
       <div className="lb-page">
         <div className="lb-shell" aria-busy="true" aria-label="Loading standings">
           <div className="lb-skeleton-head">
-            <span className="lb-sk lb-sk-kicker" />
             <span className="lb-sk lb-sk-title" />
             <span className="lb-sk lb-sk-sub" />
           </div>
@@ -267,7 +266,6 @@ const Leaderboard = ({ user }) => {
       <div className="lb-shell">
         <header className="lb-header">
           <div className="lb-heading">
-            <p className="lb-eyebrow">Community standings</p>
             <h1>Leaderboard</h1>
             <p className="lb-sub">
               The carbon saved and the ground held by the people moving through GreenRoute.

@@ -1502,7 +1502,6 @@ const Territories = ({ user, theme }) => {
           {/* Header */}
           <div className="territory-header-row">
             <div className="territory-header">
-              <span className="territory-eyebrow">Territory</span>
               <h2>Claim territory</h2>
               <p className="subtitle">
                 Walk, run or ride a closed loop. GPS traces the outline and the map keeps it.

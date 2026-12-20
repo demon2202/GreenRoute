@@ -29,15 +29,6 @@
 
 .sp-head-copy { max-width: 58ch; }
 
-.sp-eyebrow {
-  margin: 0 0 0.4rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
 .sp-head h1 {
   margin: 0;
   font-family: 'Newsreader', Georgia, serif;

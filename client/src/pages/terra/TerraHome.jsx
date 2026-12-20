@@ -48,7 +48,6 @@ export default function TerraHome({ goRecord, goDetail, goEdit }) {
       <section className="terra-hero">
         <div className="terra-hero-glow" aria-hidden="true" />
         <div className="terra-hero-copy">
-          <div className="terra-hero-kicker"><TerraIcon name="leaf" size={14} /> TERRA · GREENROUTE</div>
           <h1>Turn your ride into a story.</h1>
           <p>Record real GPS, then make a shareable 9:16 card — your route drawn over the actual map, in black or standard colours, or over your own photo.</p>
           <div className="terra-hero-actions">

@@ -3251,16 +3251,6 @@ const fetchAqi = async (lat, lon) => {
           letter-spacing:-0.025em;
           line-height:1.1;
         }
-        .rp-logo-eyebrow{
-          display:block;
-          font-family:'Outfit',sans-serif;
-          font-size:0.75rem;
-          font-weight:600;
-          letter-spacing:0.08em;
-          text-transform:uppercase;
-          color:var(--text-muted);
-          margin-bottom:3px;
-        }
         .rp-hbtn{
           width:30px;height:30px;border-radius:7px;
           border:1px solid transparent;
@@ -4068,7 +4058,6 @@ const fetchAqi = async (lat, lon) => {
           <div className="rp-header">
             <div className="rp-hrow">
               <div className="rp-logo">
-                <span className="rp-logo-eyebrow">GreenRoute</span>
                 <span className="rp-logo-name">
                   Route planner
                 </span>

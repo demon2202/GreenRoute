@@ -134,7 +134,6 @@ const Settings = ({ user, theme, themeMode, onThemeChange, onUserUpdate }) => {
       <div className="settings-shell">
         <header className="settings-head">
           <div>
-            <p className="settings-eyebrow">Account</p>
             <h1>Settings</h1>
             <p className="settings-sub">
               Update your profile and choose how GreenRoute looks on this device.

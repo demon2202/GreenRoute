@@ -27,15 +27,6 @@
   border-bottom: 1px solid var(--border-color);
 }
 
-.lb-eyebrow {
-  margin: 0 0 0.4rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
 .lb-heading h1 {
   margin: 0;
   font-family: 'Newsreader', Georgia, serif;
@@ -648,7 +639,6 @@
   animation: lbPulse 1.4s ease-in-out infinite;
 }
 
-.lb-sk-kicker { width: 110px; height: 9px; }
 .lb-sk-title { width: min(320px, 60%); height: 44px; }
 .lb-sk-sub { width: min(480px, 80%); height: 12px; }
 

@@ -74,14 +74,6 @@
   gap: 5px;
 }
 
-.territory-eyebrow {
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted, #64776A);
-}
-
 .territory-header h2 {
   font-family: 'Newsreader', Georgia, serif;
   font-size: 2rem;
