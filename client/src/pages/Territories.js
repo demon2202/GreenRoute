@@ -1176,7 +1176,7 @@ const Territories = ({ user, theme }) => {
   useEffect(() => {
     if (!map.current) return;
     const mapStyle = theme === 'dark'
-      ? 'mapbox://styles/mapbox/navigation-night-v1'
+      ? 'mapbox://styles/mapbox/dark-v11'
       : 'mapbox://styles/mapbox/streets-v12';
     map.current.setStyle(mapStyle);
   }, [theme]);
@@ -1190,7 +1190,7 @@ const Territories = ({ user, theme }) => {
 
     const themeVal = themeRef.current || 'light';
     const mapStyle = themeVal === 'dark'
-      ? 'mapbox://styles/mapbox/navigation-night-v1'
+      ? 'mapbox://styles/mapbox/dark-v11'
       : 'mapbox://styles/mapbox/streets-v12';
 
     map.current = new mapboxgl.Map({

@@ -1210,7 +1210,7 @@ const RoutePlanner = ({ user }) => {
   const [activeStep,    setActiveStep]    = useState(null);
   const [isNavigating,  setIsNavigating]  = useState(false);
   const [saveMsg,       setSaveMsg]       = useState('');
-  const [mapStyle,      setMapStyle]      = useState(() => readMapStyle() === 'dark' ? 'navigation-night-v1' : 'streets-v12');
+  const [mapStyle,      setMapStyle]      = useState(() => readMapStyle() === 'dark' ? 'dark-v11' : 'streets-v12');
   const [traffic,       setTraffic]       = useState(false);
   const [voiceOn,       setVoiceOn]       = useState(false);
   const [animProgress,  setAnimProgress]  = useState(0);
@@ -1708,7 +1708,7 @@ const RoutePlanner = ({ user }) => {
     if (!mapboxgl.accessToken) { setNoMapToken(true); return; }
     setNoMapToken(false);
     const initStyle = nightMode
-      ? 'mapbox://styles/mapbox/navigation-night-v1'
+      ? 'mapbox://styles/mapbox/dark-v11'
       : 'mapbox://styles/mapbox/streets-v12';
 
     map.current = new mapboxgl.Map({
@@ -2423,8 +2423,8 @@ const RoutePlanner = ({ user }) => {
     if(!map.current||isStyleLoading.current) return;
     isStyleLoading.current=true;
 
-    const next = mapStyle==='streets-v12'||mapStyle==='navigation-night-v1'
-      ? 'satellite-streets-v12' : (nightMode?'navigation-night-v1':'streets-v12');
+    const next = mapStyle==='streets-v12'||mapStyle==='dark-v11'
+      ? 'satellite-streets-v12' : (nightMode?'dark-v11':'streets-v12');
 
     try { map.current.setFog(null); } catch {}
     cancelAnim();
@@ -2453,7 +2453,7 @@ const RoutePlanner = ({ user }) => {
     setNightMode(next);
     try { map.current.setFog(null); } catch {}
     cancelAnim();
-    const style=next?'navigation-night-v1':'streets-v12';
+    const style=next?'dark-v11':'streets-v12';
     setMapStyle(style);
     map.current.setStyle(`mapbox://styles/mapbox/${style}`);
     map.current.once('style.load',()=>{
