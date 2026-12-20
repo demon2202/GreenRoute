@@ -441,7 +441,6 @@ const NavStrip = ({ route, progress, isNavigating, onStop, activeStep, onRecente
           border-radius: 16px;
           padding: 12px 16px;
           box-shadow: 0 12px 36px rgba(10, 18, 13, 0.32);
-          backdrop-filter: blur(14px);
           display: flex;
           align-items: center;
           justify-content: space-between;
@@ -3155,24 +3154,8 @@ const fetchAqi = async (lat, lon) => {
         .gm-puck-inner{width:14px;height:14px;border-radius:50%;background:#2563eb;}
         @keyframes puckPulse{0%{transform:scale(0.85);opacity:0.85;}50%{transform:scale(1.4);opacity:0.3;}100%{transform:scale(1.8);opacity:0;}}
 
-        /* Loading */
-        .rp-loading{position:absolute;inset:0;background:rgba(15,25,40,0.9);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;z-index:500;animation:fadeIn 0.25s ease;}
-        .rp-loading-card{background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:24px;padding:32px 40px;text-align:center;color:#fff;backdrop-filter:blur(20px);}
-        .rp-ring{width:120px;height:120px;transform:rotate(-90deg);display:block;margin:0 auto 18px;}
-        .rp-ring-bg{fill:none;stroke:rgba(255,255,255,0.08);stroke-width:8;}
-        .rp-ring-fill{fill:none;stroke:url(#rg);stroke-width:8;stroke-linecap:round;stroke-dasharray:0 301.6;transition:stroke-dasharray 0.4s ease;}
-        .rp-loading-leaf{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:2.4rem;animation:leafSpin 2s ease-in-out infinite;}
-        @keyframes leafSpin{0%,100%{transform:translate(-50%,-50%) rotate(-10deg) scale(1)}50%{transform:translate(-50%,-50%) rotate(10deg) scale(1.1)}}
-        .rp-loading-pct{font-size:2rem;font-weight:800;letter-spacing:-0.04em;line-height:1;margin-bottom:5px;}
-        .rp-loading-msg{font-size:14px;opacity:.7;}
-        .rp-dots{display:flex;justify-content:center;gap:6px;margin-top:14px;}
-        .rp-dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,0.3);animation:dpulse 1.4s ease-in-out infinite;}
-        .rp-dot:nth-child(2){animation-delay:.2s;background:rgba(52,211,153,.6);}
-        .rp-dot:nth-child(3){animation-delay:.4s;}
-        @keyframes dpulse{0%,100%{opacity:.3;transform:scale(1)}50%{opacity:1;transform:scale(1.4)}}
-
         /* Modal */
-        .rp-overlay{position:fixed;inset:0;background:rgba(15,23,42,0.6);backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;z-index:9000;animation:fadeIn 0.2s ease;}
+        .rp-overlay{position:fixed;inset:0;background:rgba(15,23,42,0.6);display:flex;align-items:flex-end;justify-content:center;z-index:9000;animation:fadeIn 0.2s ease;}
         @media(min-width:640px){.rp-overlay{align-items:center;}}
         .rp-modal{background:var(--bg-secondary);border-radius:28px 28px 0 0;width:100%;max-width:480px;box-shadow:0 -8px 40px rgba(0,0,0,0.2);animation:slideUp2 0.3s cubic-bezier(0.4,0,0.2,1);padding-bottom:env(safe-area-inset-bottom,16px);}
         @media(min-width:640px){.rp-modal{border-radius:24px;animation:modalPop 0.25s cubic-bezier(0.4,0,0.2,1);}}
@@ -3211,7 +3194,7 @@ const fetchAqi = async (lat, lon) => {
         .rp-toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:12px 22px;border-radius:50px;font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px;z-index:9999;box-shadow:0 8px 32px rgba(0,0,0,0.25);animation:fadeIn 0.25s ease;white-space:nowrap;}
 
         /* Destination selection banner */
-        .rp-dest-banner{position:absolute;top:20px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.92);backdrop-filter:blur(8px);border:1.5px solid rgba(255,255,255,0.15);border-radius:16px;padding:10px 18px;display:flex;align-items:center;gap:12px;z-index:999;box-shadow:0 10px 30px rgba(0,0,0,0.3);color:#fff;font-size:13px;font-weight:700;animation:rpSlideDown 0.3s cubic-bezier(0.16,1,0.3,1) forwards;white-space:nowrap;}
+        .rp-dest-banner{position:absolute;top:20px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.92);border:1.5px solid rgba(255,255,255,0.15);border-radius:16px;padding:10px 18px;display:flex;align-items:center;gap:12px;z-index:999;box-shadow:0 10px 30px rgba(0,0,0,0.3);color:#fff;font-size:13px;font-weight:700;animation:rpSlideDown 0.3s cubic-bezier(0.16,1,0.3,1) forwards;white-space:nowrap;}
         .rp-dest-banner-icon{font-size:15px;}
         .rp-dest-banner-text{color:#fff;}
         .rp-dest-banner-btn{background:rgba(255,255,255,0.15);border:none;color:#fff;border-radius:8px;padding:5px 10px;font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;transition:background 0.2s;}
@@ -3219,7 +3202,7 @@ const fetchAqi = async (lat, lon) => {
         @keyframes rpSlideDown{from{transform:translate(-50%,-20px);opacity:0;}to{transform:translate(-50%,0);opacity:1;}}
 
         /* Traffic legend */
-        .rp-traffic-legend{position:absolute;bottom:110px;left:14px;background:var(--bg-glass);border:1px solid var(--border-color);border-radius:12px;padding:10px 14px;z-index:10;backdrop-filter:blur(8px);}
+        .rp-traffic-legend{position:absolute;bottom:110px;left:14px;background:var(--bg-glass);border:1px solid var(--border-color);border-radius:12px;padding:10px 14px;z-index:10;}
         .rp-traffic-legend-title{font-size:11px;font-weight:700;color:#94a3b8;letter-spacing:0.01em;margin-bottom:7px;}
         .rp-tl-row{display:flex;align-items:center;gap:7px;margin-bottom:4px;}
         .rp-tl-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;}
@@ -3923,18 +3906,17 @@ const fetchAqi = async (lat, lon) => {
         .rp-traffic-legend{
           background:var(--bg-card);border:1px solid var(--border-color);
           border-radius:8px;box-shadow:0 2px 8px rgba(28,40,31,0.08);
-          backdrop-filter:none;
         }
         .rp-traffic-legend-title{color:var(--text-muted);font-size:0.56rem;letter-spacing:0.1em;}
         .rp-dest-banner{
           background:var(--text-primary);border:0;border-radius:8px;
-          box-shadow:0 8px 24px rgba(0,0,0,0.18);backdrop-filter:none;
+          box-shadow:0 8px 24px rgba(0,0,0,0.18);
           font-weight:500;
         }
         .rp-toast{border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,0.22);font-weight:500;}
 
         /* Modal: flat, no gradient CTA */
-        .rp-overlay{backdrop-filter:none;background:rgba(17,23,20,0.52);}
+        .rp-overlay{background:rgba(17,23,20,0.52);}
         .rp-modal{border-radius:14px;box-shadow:0 18px 50px rgba(17,23,20,0.24);}
         .rp-modal-ok{
           background:var(--primary);color:var(--text-inverse,#fff);border-radius:7px;

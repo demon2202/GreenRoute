@@ -317,14 +317,6 @@ a:hover {
   transform: translateY(-2px);
 }
 
-.card-glass {
-  background: var(--bg-glass);
-  border: 1px solid var(--bg-glass-border);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-radius: var(--r-xl);
-}
-
 /* ══════════════════════════════════════════════════════════
    BUTTONS
 ══════════════════════════════════════════════════════════ */
@@ -818,7 +810,6 @@ select {
   color: rgba(187, 247, 208, 0.9);
 }
 
-/* ── Hero stats (updated) ── */
 .hero-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -827,7 +818,6 @@ select {
   padding: 1.5rem;
   background: rgba(255, 255, 255, 0.1);
   border-radius: var(--r-xl);
-  backdrop-filter: blur(10px);
 }
 
 .stat-item {
@@ -862,7 +852,6 @@ select {
   border-radius: var(--r-full);
   font-size: 0.85rem;
   font-weight: 600;
-  backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.2);
   color: #fff;
 }
@@ -1678,8 +1667,6 @@ tbody tr:last-child td {
   position: fixed;
   inset: 0;
   background: rgba(5, 15, 10, 0.55);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2175,11 +2162,6 @@ tbody tr:last-child td {
   text-align: right;
 }
 
-.uppercase {
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
 .no-wrap {
   white-space: nowrap;
 }
@@ -2365,15 +2347,30 @@ tbody tr:last-child td {
 
 /* ── Transition helpers ── */
 .transition {
-  transition: all var(--dur-normal) var(--ease-smooth);
+  transition: background-color var(--dur-normal) var(--ease-smooth),
+    border-color var(--dur-normal) var(--ease-smooth),
+    color var(--dur-normal) var(--ease-smooth),
+    box-shadow var(--dur-normal) var(--ease-smooth),
+    opacity var(--dur-normal) var(--ease-smooth),
+    transform var(--dur-normal) var(--ease-smooth);
 }
 
 .transition-fast {
-  transition: all var(--dur-fast) var(--ease-smooth);
+  transition: background-color var(--dur-fast) var(--ease-smooth),
+    border-color var(--dur-fast) var(--ease-smooth),
+    color var(--dur-fast) var(--ease-smooth),
+    box-shadow var(--dur-fast) var(--ease-smooth),
+    opacity var(--dur-fast) var(--ease-smooth),
+    transform var(--dur-fast) var(--ease-smooth);
 }
 
 .transition-slow {
-  transition: all var(--dur-slow) var(--ease-smooth);
+  transition: background-color var(--dur-slow) var(--ease-smooth),
+    border-color var(--dur-slow) var(--ease-smooth),
+    color var(--dur-slow) var(--ease-smooth),
+    box-shadow var(--dur-slow) var(--ease-smooth),
+    opacity var(--dur-slow) var(--ease-smooth),
+    transform var(--dur-slow) var(--ease-smooth);
 }
 
 /* ══════════════════════════════════════════════════════════
@@ -2396,22 +2393,6 @@ tbody tr:last-child td {
 
 .object-contain {
   object-fit: contain;
-}
-
-/* Backdrop blur */
-.backdrop-blur-sm {
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-}
-
-.backdrop-blur {
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-
-.backdrop-blur-lg {
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 
 /* Grid utilities */
