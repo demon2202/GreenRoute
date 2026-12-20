@@ -2435,3 +2435,18 @@ tbody tr:last-child td {
 .scroll-smooth {
   scroll-behavior: smooth;
 }
+
+/* Reduced motion: keep every legacy and page-level transition/loop from
+   animating, and make sure nothing waits on a delayed entrance to appear. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
