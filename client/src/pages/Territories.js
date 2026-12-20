@@ -1548,8 +1548,6 @@ const Territories = ({ user, theme }) => {
           {inspectedCell && (
             <div className="inspect-cell-card" style={{
               background: 'linear-gradient(135deg, var(--bg-secondary, #ffffff) 0%, rgba(16,185,129,0.05) 100%)',
-              backdropFilter: 'blur(20px)',
-              WebkitBackdropFilter: 'blur(20px)',
               border: '1.5px solid var(--border-color, rgba(16, 185, 129, 0.3))',
               borderRadius: 24, padding: '20px 22px', marginBottom: 20,
               boxShadow: '0 12px 32px rgba(15,23,42,0.06)'
@@ -1612,7 +1610,7 @@ const Territories = ({ user, theme }) => {
                 </div>
                 <div className="row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', fontWeight: 600, margin: '4px 0', color: 'var(--text-secondary)' }}>
                   <span>Attack Laps Required:</span>
-                  <strong style={{ color: 'var(--text-primary)' }}>{inspectedCell.cell?.defenseLevel || 1} laps</strong>
+                  <strong style={{ color: 'var(--text-primary)' }}>{inspectedCell.cell?.defenseLevel || 1} {((inspectedCell.cell?.defenseLevel || 1) === 1) ? 'lap' : 'laps'}</strong>
                 </div>
               </div>
             </div>

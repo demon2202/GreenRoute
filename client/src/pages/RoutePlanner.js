@@ -930,14 +930,18 @@ const EcoReport = ({ history, goal, onClose }) => {
   const gradeColor = grade.startsWith('A')?'#10b981':grade.startsWith('B')?'#f59e0b':'#ef4444';
 
   return (
-    <div style={{
-      position:'fixed',inset:0,
-      background:'rgba(15,23,42,0.7)',
-      backdropFilter:'blur(8px)',
-      display:'flex',alignItems:'center',justifyContent:'center',
-      zIndex:9500,padding:20,
-      animation:'fadeIn 0.2s ease',
-    }}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Eco Impact Summary"
+      style={{
+        position:'fixed',inset:0,
+        background:'rgba(15,23,42,0.72)',
+        display:'flex',alignItems:'center',justifyContent:'center',
+        zIndex:9500,padding:20,
+        animation:'fadeIn 0.2s ease',
+      }}
+    >
       <div style={{
         background:'var(--bg-secondary, #fff)',borderRadius:28,
         width:'100%',maxWidth:520,
@@ -1057,12 +1061,17 @@ const EcoReport = ({ history, goal, onClose }) => {
 
 /* Keyboard shortcuts modal */
 const ShortcutsModal = ({ onClose }) => (
-  <div style={{
-    position:'fixed',inset:0,background:'rgba(15,23,42,0.6)',
-    backdropFilter:'blur(6px)',display:'flex',alignItems:'center',
-    justifyContent:'center',zIndex:9600,padding:20,
-    animation:'fadeIn 0.2s ease',
-  }}>
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label="Keyboard Shortcuts"
+    style={{
+      position:'fixed',inset:0,background:'rgba(15,23,42,0.66)',
+      display:'flex',alignItems:'center',
+      justifyContent:'center',zIndex:9600,padding:20,
+      animation:'fadeIn 0.2s ease',
+    }}
+  >
     <div style={{
       background:'var(--bg-secondary, #fff)',borderRadius:24,padding:28,
       width:'100%',maxWidth:380,
@@ -1075,7 +1084,7 @@ const ShortcutsModal = ({ onClose }) => (
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-primary, #0f172a)" strokeWidth="2" strokeLinecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
           <h3 style={{fontSize:'1.1rem',fontWeight:800,color:'var(--text-primary, #0f172a)',margin:0}}>Keyboard Shortcuts</h3>
         </div>
-        <button onClick={onClose} style={{width:32,height:32,borderRadius:'50%',border:'1px solid var(--border-color)',background:'var(--bg-primary, #f1f5f9)',color:'var(--text-secondary, #64748b)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>
+        <button onClick={onClose} aria-label="Close shortcuts" style={{width:32,height:32,borderRadius:'50%',border:'1px solid var(--border-color)',background:'var(--bg-primary, #f1f5f9)',color:'var(--text-secondary, #64748b)',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center'}}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
@@ -1188,6 +1197,7 @@ const RoutePlanner = ({ user }) => {
   const animFrame      = useRef(null);
   const animStart      = useRef(null);
   const isStyleLoading = useRef(false);
+  const styleLoadSeq    = useRef(0);
   const speechRef      = useRef(null);
   const navStartTime   = useRef(null);
   const lastSpokenStep = useRef(-1);
@@ -1676,7 +1686,17 @@ const RoutePlanner = ({ user }) => {
     const handler = (e) => {
       if (e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA') return;
       if (e.key==='?') { setShowShortcuts(v=>!v); return; }
-      if (e.key==='Escape') { setShowShortcuts(false); setShowModal(false); clearAll(); return; }
+      if (e.key==='Escape') {
+        /* Close the topmost layer first; only clear the whole plan when
+           nothing is open, so Escape never discards a route behind a modal. */
+        if (showShortcuts) { setShowShortcuts(false); return; }
+        if (showReport) { setShowReport(false); return; }
+        if (showModal) { setShowModal(false); return; }
+        if (showMapLayers) { setShowMapLayers(false); return; }
+        if (mapSelectDestMode) { setMapSelectDestMode(false); return; }
+        if (isNavigating) { stopNav(); return; }
+        clearAll(); return;
+      }
       if (e.key==='v'||e.key==='V') { setVoiceOn(v=>!v); return; }
       if (e.key==='t'||e.key==='T') { toggleTraffic(); return; }
       if (e.key==='s'||e.key==='S') { toggleStyle(); return; }
@@ -1697,7 +1717,7 @@ const RoutePlanner = ({ user }) => {
     };
     window.addEventListener('keydown',handler);
     return ()=>window.removeEventListener('keydown',handler);
-  }, [origin,destination,routes,selectedRoute,voiceOn]);
+  }, [origin,destination,routes,selectedRoute,voiceOn,isNavigating,showShortcuts,showReport,showModal,showMapLayers,mapSelectDestMode]);
 
   /* ── Map init ── */
   useEffect(() => {
@@ -2192,15 +2212,31 @@ const RoutePlanner = ({ user }) => {
 
   /* ── Route layers ── */
   const clearRouteLayer = () => {
-    if(!map.current) return;
-    
+    const m = map.current;
+    if(!m) return;
+
+    /* Removing sources while Mapbox 3D terrain is active can race terrain
+       initialization and leave the terrain DEM cache undefined. Suspend
+       terrain for the swap, then restore it so route redraws never break
+       the map (e.g. an off-route recalculation during navigation). */
+    let terrainToRestore = null;
+    try {
+      const style = m.getStyle();
+      if (style && style.terrain) {
+        terrainToRestore = style.terrain;
+        m.setTerrain(null);
+      }
+    } catch (e) {
+      console.warn('Error suspending terrain:', e);
+    }
+
     // Remove all layers starting with rp-
     try {
-      const style = map.current.getStyle();
+      const style = m.getStyle();
       if (style && style.layers) {
         style.layers.forEach(layer => {
-          if (layer.id.startsWith('rp-')) {
-            map.current.removeLayer(layer.id);
+          if (layer.id.startsWith('rp-') && m.getLayer(layer.id)) {
+            m.removeLayer(layer.id);
           }
         });
       }
@@ -2210,16 +2246,28 @@ const RoutePlanner = ({ user }) => {
 
     // Remove all sources starting with rp-
     try {
-      const style = map.current.getStyle();
+      const style = m.getStyle();
       if (style && style.sources) {
         Object.keys(style.sources).forEach(sourceId => {
-          if (sourceId.startsWith('rp-') && sourceId !== 'rp-terrain') {
-            map.current.removeSource(sourceId);
+          if (sourceId.startsWith('rp-') && sourceId !== 'rp-terrain' && m.getSource(sourceId)) {
+            m.removeSource(sourceId);
           }
         });
       }
     } catch (e) {
       console.warn("Error clearing sources:", e);
+    }
+
+    if (terrainToRestore) {
+      try {
+        if (m.getSource('rp-terrain')) {
+          m.setTerrain({ source: 'rp-terrain', exaggeration: terrainToRestore.exaggeration ?? 1.12 });
+        } else if (terrainToRestore.source && m.getSource(terrainToRestore.source)) {
+          m.setTerrain(terrainToRestore);
+        }
+      } catch (e) {
+        console.warn('Error restoring terrain:', e);
+      }
     }
   };
 
@@ -2231,7 +2279,7 @@ const RoutePlanner = ({ user }) => {
        pitched view while showing a flat one. Style/night swaps keep 3D so a
        basemap change does not silently kick the user out of the 3D view. */
     const keep3D = options.preserve3D && is3D;
-    if (is3D && !keep3D) setIs3D(false);
+    if (is3D && !keep3D) { remove3DBuildings(); setIs3D(false); }
     clearRouteLayer();
 
     /* Draw inactive routes first (muted) - includes same-mode alternatives
@@ -2302,7 +2350,7 @@ const RoutePlanner = ({ user }) => {
     const meta=MODE_META[activeRoute.mode]||{};
     if (activeCoordinates) startRouteAnimation(activeCoordinates,meta.mapIcon,meta.color,true,false);
     else toast('This route has no valid map path. Showing its start and destination instead.', 'error');
-  },[startRouteAnimation,isNavigating,is3D,origin,destination,sidebarWidth]);
+  },[startRouteAnimation,isNavigating,is3D,origin,destination,sidebarWidth,remove3DBuildings]);
 
   const selectRoute = useCallback((route) => {
     setSelectedRoute(route);
@@ -2417,15 +2465,27 @@ const RoutePlanner = ({ user }) => {
     applyTraffic(next);
   }, [traffic, applyTraffic]);
 
-  /* ── Map style toggle (FIXED - no fog on satellite) ── */
+  /* ── Restore custom layers/markers after a style swap ──
+     Runs on the frame after `style.load`. Adding markers synchronously in
+     `style.load` starts Mapbox's marker fog-opacity timer before the new
+     style has evaluated its fog, which can throw during slow frames. */
+  const restoreAfterStyleLoad = useCallback((restore) => {
+    const seq = styleLoadSeq.current;
+    window.requestAnimationFrame(() => {
+      if (!map.current || seq !== styleLoadSeq.current) return;
+      restore();
+    });
+  }, []);
+
+  /* ── Map style toggle ── */
   const toggleStyle = useCallback(() => {
     if(!map.current||isStyleLoading.current) return;
     isStyleLoading.current=true;
+    styleLoadSeq.current += 1;
 
     const next = mapStyle==='streets-v12'||mapStyle==='dark-v11'
       ? 'satellite-streets-v12' : (nightMode?'dark-v11':'streets-v12');
 
-    try { map.current.setFog(null); } catch {}
     cancelAnim();
     setMapStyle(next);
     map.current.setStyle(`mapbox://styles/mapbox/${next}`);
@@ -2435,22 +2495,24 @@ const RoutePlanner = ({ user }) => {
       if(next==='streets-v12'){
         try { map.current.setFog({color:'rgb(248,250,252)','high-color':'rgb(219,234,254)','horizon-blend':0.04}); } catch {}
       }
-      if(routes.length>0&&selectedRoute) displayAllRoutes(routes,selectedRoute,{preserve3D:true});
-      else if(selectedRoute) displayAllRoutes([selectedRoute],selectedRoute,{preserve3D:true});
-      if(originMarker.current&&origin) placePin('origin',origin.coordinates);
-      if(destMarker.current&&destination) placePin('dest',destination.coordinates);
-      if(traffic) applyTraffic(true);
-      if(is3D) add3DBuildings();
+      restoreAfterStyleLoad(()=>{
+        if(routes.length>0&&selectedRoute) displayAllRoutes(routes,selectedRoute,{preserve3D:true});
+        else if(selectedRoute) displayAllRoutes([selectedRoute],selectedRoute,{preserve3D:true});
+        if(originMarker.current&&origin) placePin('origin',origin.coordinates);
+        if(destMarker.current&&destination) placePin('dest',destination.coordinates);
+        if(traffic) applyTraffic(true);
+        if(is3D) add3DBuildings();
+      });
     });
-  },[mapStyle,nightMode,routes,selectedRoute,origin,destination,displayAllRoutes,placePin,traffic,applyTraffic,is3D,add3DBuildings]);
+  },[mapStyle,nightMode,routes,selectedRoute,origin,destination,displayAllRoutes,placePin,traffic,applyTraffic,is3D,add3DBuildings,restoreAfterStyleLoad]);
 
   /* ── Night mode toggle ── */
   const toggleNightMode = () => {
     if(!map.current||isStyleLoading.current) return;
     isStyleLoading.current=true;
+    styleLoadSeq.current += 1;
     const next=!nightMode;
     setNightMode(next);
-    try { map.current.setFog(null); } catch {}
     cancelAnim();
     const style=next?'dark-v11':'streets-v12';
     setMapStyle(style);
@@ -2460,11 +2522,13 @@ const RoutePlanner = ({ user }) => {
       if(!next){
         try { map.current.setFog({color:'rgb(248,250,252)','high-color':'rgb(219,234,254)','horizon-blend':0.04}); } catch {}
       }
-      if(routes.length>0&&selectedRoute) displayAllRoutes(routes,selectedRoute,{preserve3D:true});
-      if(originMarker.current&&origin) placePin('origin',origin.coordinates);
-      if(destMarker.current&&destination) placePin('dest',destination.coordinates);
-      if(traffic) applyTraffic(true);
-      if(is3D) add3DBuildings(next);
+      restoreAfterStyleLoad(()=>{
+        if(routes.length>0&&selectedRoute) displayAllRoutes(routes,selectedRoute,{preserve3D:true});
+        if(originMarker.current&&origin) placePin('origin',origin.coordinates);
+        if(destMarker.current&&destination) placePin('dest',destination.coordinates);
+        if(traffic) applyTraffic(true);
+        if(is3D) add3DBuildings(next);
+      });
     });
   };
 
@@ -2580,7 +2644,7 @@ const RoutePlanner = ({ user }) => {
         setSelectedRoute(newRoute);
         setActiveStep(0);
         lastSpokenStep.current = -1;
-        displayAllRoutes(data, newRoute);
+        displayAllRoutes(data, newRoute, { preserve3D: true });
         if (voiceOnRef.current) {
           speak(`New route found. ${newRoute.duration} minutes to destination.`);
         }
