@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import './SavedPlaces.css';
@@ -81,6 +81,12 @@ const Icon = ({ name, size = 18, color = 'currentColor' }) => {
         <polyline points="12 5 19 12 12 19" />
       </svg>
     ),
+    close: (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
+    ),
     leaf: (
       <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 3.5 1 8.5C18 15 15 20 11 20Z" />
@@ -118,6 +124,41 @@ const SavedPlaces = ({ user }) => {
   const [newPlace, setNewPlace] = useState({ name: '', category: 'Home', address: '', mode: 'cycling' });
   const [toastMsg, setToastMsg] = useState('');
   const navigate = useNavigate();
+  const addButtonRef = useRef(null);
+  const modalRef = useRef(null);
+
+  useEffect(() => {
+    if (!showAddModal) return undefined;
+    const modal = modalRef.current;
+    const getFocusable = () => (modal
+      ? Array.from(modal.querySelectorAll('button, input, select, textarea, [href], [tabindex]:not([tabindex="-1"])'))
+          .filter(el => !el.disabled && el.offsetParent !== null)
+      : []);
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowAddModal(false);
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = getFocusable();
+      if (!items.length) return;
+      const firstEl = items[0];
+      const lastEl = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === firstEl) {
+        e.preventDefault();
+        lastEl.focus();
+      } else if (!e.shiftKey && document.activeElement === lastEl) {
+        e.preventDefault();
+        firstEl.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      window.setTimeout(() => addButtonRef.current?.focus(), 0);
+    };
+  }, [showAddModal]);
 
   // Load places and trip history from backend with localStorage fallback
   const fetchPlaces = useCallback(async () => {
@@ -192,7 +233,7 @@ const SavedPlaces = ({ user }) => {
     if (newPlace.address.trim()) {
       try {
         const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(newPlace.address)}.json?access_token=${MAPBOX_TOKEN}&limit=1`;
-        const geoRes = await axios.get(url);
+        const geoRes = await axios.get(url, { withCredentials: false });
         if (geoRes.data.features?.[0]?.center) {
           const [lng, lat] = geoRes.data.features[0].center;
           coords = { lat, lng };
@@ -205,7 +246,7 @@ const SavedPlaces = ({ user }) => {
       category: newPlace.category,
       address: newPlace.address.trim() || `${coords.lat.toFixed(4)}°, ${coords.lng.toFixed(4)}°`,
       coordinates: coords,
-      preferredMode: newPlace.mode || 'cycling'
+      preferredMode: ['cycling', 'walking'].includes(newPlace.mode) ? newPlace.mode : 'cycling'
     };
 
     try {
@@ -323,125 +364,124 @@ const SavedPlaces = ({ user }) => {
 
   return (
     <div className="saved-places-page">
-      {/* ── Top Header Navigation Bar ── */}
-      <header className="sp-top-bar">
-        <div className="sp-breadcrumb">Saved Places</div>
-        <div className="sp-top-actions">
-          <div className="sp-search-wrap">
-            <span className="sp-search-icon"><Icon name="search" size={16} /></span>
-            <input
-              type="text"
-              placeholder="Search saved places..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="sp-search-input"
-            />
-          </div>
-          <button className="sp-icon-btn" title="Notifications">
-            <Icon name="bell" size={18} />
-          </button>
-        </div>
-      </header>
-
-      {/* ── Main Scrollable Container ── */}
-      <div className="sp-content-body">
-        {/* Editorial Page Title */}
-        <section className="sp-hero-header">
-          <h1 className="sp-main-title">Your Saved Hubs</h1>
-          <p className="sp-subtitle">
-            Review your frequent commute destinations, favorite spots, and the positive footprint you create.
-          </p>
-        </section>
-
-        {/* ── 3 Impact Metric Cards ── */}
-        <section className="sp-metrics-row">
-          {/* Metric 1: Total CO2 Saved */}
-          <div className="sp-metric-card">
-            <div className="sp-metric-top">
-              <div className="sp-metric-icon-wrap emerald">
-                <Icon name="tree" size={20} color="#10b981" />
-              </div>
-              <span className={`sp-badge-pill ${stats.co2BadgeClass}`}>{stats.co2Badge}</span>
-            </div>
-            <div className="sp-metric-label">TOTAL CO₂ SAVED</div>
-            <div className="sp-metric-value emerald">
-              {stats.totalCO2} <span className="sp-metric-unit">kg</span>
-            </div>
+      <div className="sp-shell">
+        <header className="sp-head">
+          <div className="sp-head-copy">
+            <p className="sp-eyebrow">Saved places</p>
+            <h1>Places worth returning to</h1>
+            <p className="sp-sub">
+              The addresses you use often, kept ready for the next route home,
+              to work, or somewhere in between.
+            </p>
           </div>
 
-          {/* Metric 2: Total Saved Places */}
-          <div className="sp-metric-card">
-            <div className="sp-metric-top">
-              <div className="sp-metric-icon-wrap amber">
-                <Icon name="compass" size={20} color="#d97706" />
-              </div>
-              <span className="sp-badge-pill green">
-                {stats.placesThisMonth > 0 ? `+${stats.placesThisMonth} this month` : `${stats.totalPlaces} active`}
-              </span>
+          <div className="sp-tools">
+            <div className="sp-search-wrap">
+              <span className="sp-search-icon"><Icon name="search" size={15} /></span>
+              <input
+                type="text"
+                placeholder="Search saved places"
+                aria-label="Search saved places"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className="sp-search-input"
+              />
             </div>
-            <div className="sp-metric-label">SAVED DESTINATIONS</div>
-            <div className="sp-metric-value neutral">{stats.totalPlaces}</div>
+            <button type="button" className="sp-add-btn" ref={addButtonRef} onClick={() => setShowAddModal(true)}>
+              <Icon name="plus" size={15} />
+              <span>Add place</span>
+            </button>
           </div>
+        </header>
 
-          {/* Metric 3: Primary Preferred Mode */}
-          <div className="sp-metric-card">
-            <div className="sp-metric-top">
-              <div className="sp-metric-icon-wrap purple">
-                <Icon name={stats.primaryMode.toLowerCase() === 'walking' ? 'walking' : stats.primaryMode.toLowerCase() === 'transit' ? 'transit' : 'cycling'} size={20} color="#8b5cf6" />
-              </div>
-              <span className="sp-badge-pill muted">
-                {stats.totalPlaces > 0 ? `${stats.primaryPct}% of hubs` : '0 hubs'}
-              </span>
-            </div>
-            <div className="sp-metric-label">PRIMARY COMMUTE MODE</div>
-            <div className="sp-metric-value serif">{stats.primaryMode}</div>
+        <section className="sp-summary" aria-label="Saved places totals">
+          <div className="sp-summary-item">
+            <span className="sp-summary-label">Saved places</span>
+            <span className="sp-summary-value">{stats.totalPlaces}</span>
+            <span className="sp-summary-note">
+              {stats.placesThisMonth > 0
+                ? `${stats.placesThisMonth} added this month`
+                : 'Your shortlist of regulars'}
+            </span>
+          </div>
+          <div className="sp-summary-item">
+            <span className="sp-summary-label">CO₂ saved</span>
+            <span className="sp-summary-value">
+              {stats.totalCO2}<span className="sp-summary-unit">kg</span>
+            </span>
+            <span className="sp-summary-note">{stats.co2Badge}</span>
+          </div>
+          <div className="sp-summary-item">
+            <span className="sp-summary-label">Usual mode</span>
+            <span className="sp-summary-value sp-summary-value-text">
+              {stats.primaryMode}
+            </span>
+            <span className="sp-summary-note">
+              {stats.totalPlaces > 0 ? `${stats.primaryPct}% of saved places` : 'Nothing saved yet'}
+            </span>
           </div>
         </section>
 
-        {/* ── Saved Places Timeline Section ── */}
         <section className="sp-list-section">
           <div className="sp-list-header">
-            <h2 className="sp-section-title">Saved Destinations</h2>
-            <div className="sp-list-header-actions">
-              {/* Category Filter Chips */}
-              <div className="sp-filter-chips">
-                {['All', 'Home', 'Work', 'Studio', 'Park'].map(cat => (
-                  <button
-                    key={cat}
-                    className={`sp-filter-chip ${selectedFilter === cat ? 'active' : ''}`}
-                    onClick={() => setSelectedFilter(cat)}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
+            <h2 className="sp-section-title">
+              {filteredPlaces.length} {filteredPlaces.length === 1 ? 'place' : 'places'}
+              {selectedFilter !== 'All' || searchQuery.trim() ? ' in this view' : ''}
+            </h2>
 
-              <button className="sp-add-btn" onClick={() => setShowAddModal(true)}>
-                <Icon name="plus" size={16} />
-                <span>Add Place</span>
-              </button>
+            <div className="sp-filter-chips" role="group" aria-label="Filter saved places by category">
+              {['All', 'Home', 'Work', 'Studio', 'Park'].map(cat => (
+                <button
+                  key={cat}
+                  className={`sp-filter-chip ${selectedFilter === cat ? 'active' : ''}`}
+                  onClick={() => setSelectedFilter(cat)}
+                  aria-pressed={selectedFilter === cat}
+                >
+                  {cat === 'All' ? 'All' : CATEGORY_META[cat]?.label || cat}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Timeline & Card List */}
           {loading ? (
-            <div className="sp-loading-wrap">
-              <div className="sp-spinner" />
-              <span>Loading saved destinations...</span>
+            <div className="sp-skeleton" aria-busy="true" aria-label="Loading saved places">
+              {[1, 2, 3].map(i => (
+                <div key={i} className="sp-skeleton-row">
+                  <span className="sp-skeleton-thumb" />
+                  <span className="sp-skeleton-copy">
+                    <span className="sp-skeleton-line short" />
+                    <span className="sp-skeleton-line" />
+                    <span className="sp-skeleton-line medium" />
+                  </span>
+                </div>
+              ))}
             </div>
           ) : filteredPlaces.length === 0 ? (
             <div className="sp-empty-state">
-              <div className="sp-empty-icon">
-                <Icon name="mapPin" size={32} color="#10b981" />
+              <div>
+                <h3>{places.length === 0 ? 'No saved places yet' : 'Nothing in this view'}</h3>
+                <p>
+                  {places.length === 0
+                    ? 'Save a home, a workplace, or a favourite café and plan a route to it in one click.'
+                    : 'Try another category, or clear the search to see everything you have saved.'}
+                </p>
               </div>
-              <h3>No saved places found</h3>
-              <p>Bookmark your favorite hubs or home to launch instant 1-tap eco navigation.</p>
-              <button className="sp-empty-btn" onClick={() => setShowAddModal(true)}>
-                + Save Your First Place
-              </button>
+              <div className="sp-empty-actions">
+                {places.length > 0 && (
+                  <button
+                    className="sp-empty-secondary"
+                    onClick={() => { setSearchQuery(''); setSelectedFilter('All'); }}
+                  >
+                    Clear filters
+                  </button>
+                )}
+                <button type="button" className="sp-empty-btn" onClick={() => setShowAddModal(true)}>
+                  Save a place
+                </button>
+              </div>
             </div>
           ) : (
-            <div className="sp-timeline-container">
+            <div className="sp-place-list">
               {filteredPlaces.map((place, idx) => {
                 const lat = place.coordinates?.lat ?? place.lat ?? 28.6139;
                 const lng = place.coordinates?.lng ?? place.lng ?? 77.2090;
@@ -449,92 +489,73 @@ const SavedPlaces = ({ user }) => {
                 const catMeta = CATEGORY_META[cat] || CATEGORY_META.Custom;
                 const mode = place.preferredMode || 'cycling';
                 const placeId = place._id || place.id || `p_${idx}`;
+                const modeIcon = mode === 'walking' ? 'walking'
+                  : mode === 'transit' ? 'transit'
+                  : mode === 'driving' ? 'driving'
+                  : 'cycling';
 
-                // Static Mapbox thumbnail URL
-                const mapThumbUrl = `https://api.mapbox.com/styles/v1/mapbox/outdoors-v12/static/pin-s+10b981(${lng},${lat})/${lng},${lat},13,0/200x200@2x?access_token=${MAPBOX_TOKEN}`;
+                const mapThumbUrl = `https://api.mapbox.com/styles/v1/mapbox/outdoors-v12/static/pin-s+2f5c41(${lng},${lat})/${lng},${lat},13,0/220x180@2x?access_token=${MAPBOX_TOKEN}`;
 
                 return (
-                  <div key={placeId} className="sp-timeline-item">
-                    {/* Glowing Timeline Marker */}
-                    <div className="sp-timeline-rail">
-                      <div className="sp-timeline-dot" />
-                      {idx < filteredPlaces.length - 1 && <div className="sp-timeline-line" />}
+                  <article
+                    key={placeId}
+                    className="sp-place"
+                  >
+                    <div className="sp-thumb">
+                      <img
+                        src={mapThumbUrl}
+                        alt={`Map of ${place.name}`}
+                        loading="lazy"
+                        onError={e => { e.target.style.display = 'none'; }}
+                      />
+                      <span className="sp-thumb-mode" title={`${mode} preferred`}>
+                        <Icon name={modeIcon} size={12} />
+                      </span>
                     </div>
 
-                    {/* Rich Destination Card */}
-                    <div
-                      className="sp-destination-card"
-                      onClick={() => handleNavigateToPlace(place)}
-                      title="Click to navigate"
-                    >
-                      {/* Left: Map Preview Snippet */}
-                      <div className="sp-card-thumbnail-wrap">
-                        <img
-                          src={mapThumbUrl}
-                          alt={place.name}
-                          className="sp-card-map-img"
-                          loading="lazy"
-                          onError={e => {
-                            e.target.style.display = 'none';
-                          }}
-                        />
-                        <div className="sp-thumb-mode-badge" style={{ background: catMeta.color }}>
-                          <Icon name={mode === 'walking' ? 'walking' : mode === 'transit' ? 'transit' : 'cycling'} size={13} color="#fff" />
-                        </div>
+                    <div className="sp-place-copy">
+                      <div className="sp-place-kicker">
+                        <span>{catMeta.label}</span>
+                        <span className="sp-place-date">
+                          {place.savedAt
+                            ? new Date(place.savedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                            : 'Saved'}
+                        </span>
                       </div>
 
-                      {/* Middle: Place Details */}
-                      <div className="sp-card-content">
-                        <div className="sp-card-top-row">
-                          <span className="sp-category-pill" style={{ color: catMeta.color, background: `${catMeta.color}15`, borderColor: `${catMeta.color}30` }}>
-                            {catMeta.label}
-                          </span>
-                          <span className="sp-timestamp-tag">
-                            {place.savedAt ? new Date(place.savedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Saved'}
-                          </span>
-                        </div>
+                      <h3 className="sp-place-title">{place.name}</h3>
 
-                        <h3 className="sp-card-title">{place.name}</h3>
+                      <p className="sp-place-address">
+                        {place.address || `${lat.toFixed(4)}°, ${lng.toFixed(4)}°`}
+                      </p>
 
-                        <div className="sp-card-address-line">
-                          <span className="sp-addr-pin"><Icon name="mapPin" size={14} color="#5F7163" /></span>
-                          <span className="sp-addr-text">{place.address || `${lat.toFixed(4)}°, ${lng.toFixed(4)}°`}</span>
-                        </div>
-
-                        <div className="sp-card-meta-bar">
-                          <span className="sp-meta-pill">
-                            <Icon name={mode === 'walking' ? 'walking' : mode === 'transit' ? 'transit' : mode === 'driving' ? 'driving' : 'cycling'} size={13} />
-                            <span>{mode ? mode.charAt(0).toUpperCase() + mode.slice(1) : 'Cycling'} Mode</span>
-                          </span>
-                          <span className="sp-meta-pill eco">
-                            <Icon name="tree" size={13} color="#10b981" />
-                            <span>{catMeta.label}</span>
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Right: Navigate CTA Pill */}
-                      <div className="sp-card-actions">
-                        <button
-                          className="sp-navigate-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleNavigateToPlace(place);
-                          }}
-                        >
-                          <span>Navigate</span>
-                          <Icon name="arrowRight" size={14} />
-                        </button>
-                        <button
-                          className="sp-delete-btn"
-                          onClick={(e) => handleDeletePlace(placeId, e)}
-                          title="Remove saved destination"
-                        >
-                          <Icon name="trash" size={15} />
-                        </button>
-                      </div>
+                      <p className="sp-place-mode">
+                        <Icon name={modeIcon} size={13} />
+                        {mode.charAt(0).toUpperCase() + mode.slice(1)} preferred
+                      </p>
                     </div>
-                  </div>
+
+                    <div className="sp-place-actions">
+                      <button
+                        type="button"
+                        className="sp-navigate-btn"
+                        onClick={() => handleNavigateToPlace(place)}
+                        aria-label={`Plan a route to ${place.name}`}
+                      >
+                        Plan route
+                        <Icon name="arrowRight" size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="sp-delete-btn"
+                        onClick={(e) => handleDeletePlace(placeId, e)}
+                        title="Remove saved place"
+                        aria-label={`Remove ${place.name}`}
+                      >
+                        <Icon name="trash" size={15} />
+                      </button>
+                    </div>
+                  </article>
                 );
               })}
             </div>
@@ -545,15 +566,26 @@ const SavedPlaces = ({ user }) => {
       {/* ── Add Place Modal ── */}
       {showAddModal && (
         <div className="sp-modal-backdrop" onClick={() => setShowAddModal(false)}>
-          <div className="sp-modal-window" onClick={e => e.stopPropagation()}>
+          <div
+            className="sp-modal-window"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sp-modal-title"
+            ref={modalRef}
+            onClick={e => e.stopPropagation()}
+          >
             <div className="sp-modal-header">
-              <h3>Save New Destination</h3>
-              <button className="sp-modal-close" onClick={() => setShowAddModal(false)}>×</button>
+              <h3 id="sp-modal-title">Save a destination</h3>
+              <button type="button" className="sp-modal-close" onClick={() => setShowAddModal(false)} aria-label="Close">
+                <Icon name="close" size={16} />
+              </button>
             </div>
             <form onSubmit={handleCreatePlace} className="sp-modal-form">
               <div className="sp-form-group">
-                <label>Place Name</label>
+                <label htmlFor="sp-place-name">Place name</label>
                 <input
+                  id="sp-place-name"
+                  name="placeName"
                   type="text"
                   placeholder="e.g. Studio 44, Central Park Hub, Workplace"
                   value={newPlace.name}
@@ -565,8 +597,10 @@ const SavedPlaces = ({ user }) => {
 
               <div className="sp-form-row">
                 <div className="sp-form-group">
-                  <label>Category</label>
+                  <label htmlFor="sp-place-category">Category</label>
                   <select
+                    id="sp-place-category"
+                    name="category"
                     value={newPlace.category}
                     onChange={e => setNewPlace(p => ({ ...p, category: e.target.value }))}
                   >
@@ -579,22 +613,24 @@ const SavedPlaces = ({ user }) => {
                   </select>
                 </div>
                 <div className="sp-form-group">
-                  <label>Preferred Mode</label>
+                  <label htmlFor="sp-place-mode">Preferred mode</label>
                   <select
+                    id="sp-place-mode"
+                    name="mode"
                     value={newPlace.mode}
                     onChange={e => setNewPlace(p => ({ ...p, mode: e.target.value }))}
                   >
                     <option value="cycling">Cycling (Eco)</option>
                     <option value="walking">Walking (Zero Footprint)</option>
-                    <option value="transit">Public Transit</option>
-                    <option value="driving">Driving</option>
                   </select>
                 </div>
               </div>
 
               <div className="sp-form-group">
-                <label>Address or Landmark Search</label>
+                <label htmlFor="sp-place-address">Address or landmark search</label>
                 <input
+                  id="sp-place-address"
+                  name="address"
                   type="text"
                   placeholder="e.g. Times Square, New York or 123 Main St"
                   value={newPlace.address}
@@ -607,7 +643,7 @@ const SavedPlaces = ({ user }) => {
                   Cancel
                 </button>
                 <button type="submit" className="sp-modal-submit" disabled={!newPlace.name.trim()}>
-                  Save Destination
+                  Save destination
                 </button>
               </div>
             </form>
