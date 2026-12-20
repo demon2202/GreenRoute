@@ -636,7 +636,7 @@
   height: 2px;
   background: var(--text-primary, #1C281F);
   border-radius: 2px;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
 }
 
 .mobile-brand {
