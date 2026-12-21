@@ -138,7 +138,10 @@ const GREEN_SUPPORT_COLUMNS = [
 ];
 
 const territorySecondary = (person) =>
-  `${formatNumber(person.cellsCount, 0)} cells · ${formatNumber(person.areaKm2, 1)} km²`;
+  `${formatNumber(person.cellsCount, 0)} ${Number(person.cellsCount) === 1 ? 'cell' : 'cells'} · ${formatNumber(person.areaKm2, 1)} km²`;
+
+const countLabel = (count, singular, plural) =>
+  `${count} ${Number(count) === 1 ? singular : plural}`;
 
 /* ── Main component ── */
 const Leaderboard = ({ user }) => {
@@ -334,13 +337,13 @@ const Leaderboard = ({ user }) => {
               {mostActiveToday[0] && (
                 <span className="lb-note">
                   <b>Most active today</b>
-                  {mostActiveToday[0].userName} · {mostActiveToday[0].count} actions
+                  {mostActiveToday[0].userName} · {countLabel(mostActiveToday[0].count, 'action', 'actions')}
                 </span>
               )}
               {mostAggressive[0] && (
                 <span className="lb-note">
                   <b>Most aggressive</b>
-                  {mostAggressive[0].userName} · {mostAggressive[0].count} steals
+                  {mostAggressive[0].userName} · {countLabel(mostAggressive[0].count, 'steal', 'steals')}
                 </span>
               )}
             </div>
@@ -531,9 +534,11 @@ function YourStandingCard({ user, currentUser, activeTab, categoryId, totalUsers
   let subtext = '';
   if (typeof myRank === 'number') {
     if (myRank <= 3) subtext = 'You are on the podium.';
-    else if (myRank <= 10) subtext = `Climb ${myRank - 3} places to reach the podium.`;
-    else if (myRank <= 50) subtext = `Climb ${myRank - 10} places to reach the top ten.`;
-    else subtext = `Climb ${myRank - 50} places to reach the top fifty.`;
+    else {
+      const climb = myRank <= 10 ? myRank - 3 : myRank <= 50 ? myRank - 10 : myRank - 50;
+      const target = myRank <= 10 ? 'the podium' : myRank <= 50 ? 'the top ten' : 'the top fifty';
+      subtext = `Climb ${countLabel(climb, 'place', 'places')} to reach ${target}.`;
+    }
   } else if (pctBehind !== null) {
     subtext = `You are ${pctBehind}% behind the leader.`;
   } else {
