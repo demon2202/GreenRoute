@@ -113,6 +113,7 @@ const CATEGORY_META = {
 };
 
 const MAPBOX_TOKEN = process.env.REACT_APP_MAPBOX_API_KEY || process.env.REACT_APP_MAPBOX_TOKEN || '';
+const DEFAULT_COORDS = { lat: 23.2599, lng: 77.4126 };
 
 const SavedPlaces = ({ user }) => {
   const [places, setPlaces] = useState([]);
@@ -229,7 +230,7 @@ const SavedPlaces = ({ user }) => {
     e.preventDefault();
     if (!newPlace.name.trim()) return;
 
-    let coords = { lat: 28.6139, lng: 77.2090 };
+    let coords = { ...DEFAULT_COORDS };
     if (newPlace.address.trim()) {
       try {
         const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(newPlace.address)}.json?access_token=${MAPBOX_TOKEN}&limit=1`;
@@ -482,8 +483,8 @@ const SavedPlaces = ({ user }) => {
           ) : (
             <div className="sp-place-list">
               {filteredPlaces.map((place, idx) => {
-                const lat = place.coordinates?.lat ?? place.lat ?? 28.6139;
-                const lng = place.coordinates?.lng ?? place.lng ?? 77.2090;
+                const lat = place.coordinates?.lat ?? place.lat ?? DEFAULT_COORDS.lat;
+                const lng = place.coordinates?.lng ?? place.lng ?? DEFAULT_COORDS.lng;
                 const cat = place.category || 'Custom';
                 const catMeta = CATEGORY_META[cat] || CATEGORY_META.Custom;
                 const mode = place.preferredMode || 'cycling';
@@ -586,7 +587,7 @@ const SavedPlaces = ({ user }) => {
                   id="sp-place-name"
                   name="placeName"
                   type="text"
-                  placeholder="e.g. Studio 44, Central Park Hub, Workplace"
+                  placeholder="e.g. DB City, Upper Lake, Bhopal Junction"
                   value={newPlace.name}
                   onChange={e => setNewPlace(p => ({ ...p, name: e.target.value }))}
                   required
@@ -631,7 +632,7 @@ const SavedPlaces = ({ user }) => {
                   id="sp-place-address"
                   name="address"
                   type="text"
-                  placeholder="e.g. Times Square, New York or 123 Main St"
+                  placeholder="e.g. Arera Hills, Bhopal or 10 MP Nagar"
                   value={newPlace.address}
                   onChange={e => setNewPlace(p => ({ ...p, address: e.target.value }))}
                 />
