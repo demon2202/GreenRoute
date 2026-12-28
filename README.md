@@ -2,8 +2,6 @@
 
 **Eco-friendly, territory-based navigation.** Plan low-carbon routes, save places, track trip history, capture real-world territory by walking its boundary, and record ROAM journeys with photos and video.
 
-> Live demo: https://green-route-seven.vercel.app · API: https://greenroute-backend-syxi.onrender.com
-
 GreenRoute is a full-stack MERN application that recommends eco-friendly travel routes. Users can interactively **"capture" territory blocks** by physically navigating within their boundaries (verified with server-side GPS tracking), plan routes with Mapbox, and record ROAM journeys with shareable story images and optional video clips.
 
 The repository contains two apps:
@@ -98,20 +96,20 @@ flowchart TD
 
 Below are real screenshots from the deployed app. Open the live site and navigate to each page:
 
-| Page | Screenshot | URL |
-|------|------------|-----|
-| Home / route planner | ![Home](screenshots/home-light.png) | https://green-route-seven.vercel.app/ |
-| Login | ![Login](screenshots/login-light.png) | https://green-route-seven.vercel.app/login |
-| Route planner | ![Planner](screenshots/planner-routes.png) | https://green-route-seven.vercel.app/ |
-| Territory map | ![Territory](screenshots/territory-claimed.png) | https://green-route-seven.vercel.app/territory |
-| ROAM recorder | ![ROAM record](screenshots/roam-record.png) | https://green-route-seven.vercel.app/roam |
-| ROAM story | ![ROAM story](screenshots/roam-story.png) | https://green-route-seven.vercel.app/roam |
-| Leaderboard | ![Leaderboard](screenshots/leaderboard.png) | https://green-route-seven.vercel.app/leaderboard |
-| Trip history | ![History](screenshots/history.png) | https://green-route-seven.vercel.app/history |
-| Saved places | ![Saved](screenshots/saved.png) | https://green-route-seven.vercel.app/saved |
-| Preferences | ![Preferences](screenshots/preferences.png) | https://green-route-seven.vercel.app/preferences |
-| Settings | ![Settings](screenshots/settings-light.png) | https://green-route-seven.vercel.app/settings |
-| Mobile drawer | ![Mobile](screenshots/mobile-drawer.png) | https://green-route-seven.vercel.app/ |
+| Page | Screenshot |
+|------|------------|
+| Home / route planner | ![Home](screenshots/home-light.png) |
+| Login | ![Login](screenshots/login-light.png)|
+| Route planner | ![Planner](screenshots/planner-routes.png) |
+| Territory map | ![Territory](screenshots/territory-claimed.png) |
+| ROAM recorder | ![ROAM record](screenshots/roam-record.png) |
+| ROAM story | ![ROAM story](screenshots/roam-story.png)|
+| Leaderboard | ![Leaderboard](screenshots/leaderboard.png) |
+| Trip history | ![History](screenshots/history.png) |
+| Saved places | ![Saved](screenshots/saved.png) |
+| Preferences | ![Preferences](screenshots/preferences.png) |
+| Settings | ![Settings](screenshots/settings-light.png) |
+| Mobile drawer | ![Mobile](screenshots/mobile-drawer.png) |
 
 > Full QA evidence (44 screenshots: light/dark, 1440px & 375px, edge cases) is in `audit/screenshots/` — local only, not committed to this public repository.
 
