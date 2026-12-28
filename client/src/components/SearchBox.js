@@ -43,6 +43,20 @@ function saveRecent(place) {
     localStorage.setItem(RECENTS_KEY, JSON.stringify(cur.slice(0, MAX_RECENTS)));
   } catch { /* ignore */ }
 }
+/* Same-place check with a ~25 m tolerance, mirroring the planner's check.
+   Coordinates are [lng, lat]. */
+function isSamePoint(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b)) return false;
+  if (a.length !== 2 || b.length !== 2) return false;
+  if (!a.every(Number.isFinite) || !b.every(Number.isFinite)) return false;
+  const R = 6371000;
+  const toRad = (d) => d * Math.PI / 180;
+  const dLat = toRad(b[1] - a[1]);
+  const dLng = toRad(b[0] - a[0]);
+  const s = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a[1])) * Math.cos(toRad(b[1])) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s))) <= 25;
+}
 /* A saved home/work shortcut is only real if it has a usable name and two
    finite coordinates. Empty placeholder objects from older server defaults
    ({ coordinates: [], name: '' }) are treated as unset. */
@@ -548,11 +562,7 @@ export default function SearchBox({
       setQuery(''); setDismissed(true);
     } else {
       // Prevent setting the same location as both origin and destination
-      const isSameLoc = (
-        place.coordinates[0] === origin.coordinates[0] &&
-        place.coordinates[1] === origin.coordinates[1]
-      );
-      if (isSameLoc) {
+      if (isSamePoint(place.coordinates, origin.coordinates)) {
         setQuery(''); setDismissed(true);
         toast('Destination cannot be the same as your starting point.', 'error');
         return;
@@ -705,7 +715,8 @@ export default function SearchBox({
           placeholder={
             settingHome ? 'Pick a place for Home' :
             settingWork ? 'Pick a place for Work' :
-            !origin ? 'Where from?' : 'Where to?'
+            !origin ? 'Where from?' :
+            destination ? 'Change destination' : 'Where to?'
           }
           aria-label={origin ? 'Search destination' : 'Search origin'}
         />

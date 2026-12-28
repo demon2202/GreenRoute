@@ -1206,10 +1206,22 @@ const RoutePlanner = ({ user }) => {
   const [origin,        setOrigin]        = useState(null);
   const [destination,   setDestination]   = useState(null);
 
-  /* ── Helpers ── */
+  /* Same-place check for origin/destination. Uses a small (~25 m) radius so
+     two search results for the same spot with slightly different coordinates
+     are still rejected instead of planning a zero-length route. */
   const isSameLocation = (a, b) => {
-    if (!a || !b || !a.coordinates || !b.coordinates) return false;
-    return a.coordinates[0] === b.coordinates[0] && a.coordinates[1] === b.coordinates[1];
+    const ca = a?.coordinates;
+    const cb = b?.coordinates;
+    if (!Array.isArray(ca) || !Array.isArray(cb)) return false;
+    if (ca.length !== 2 || cb.length !== 2) return false;
+    if (!ca.every(Number.isFinite) || !cb.every(Number.isFinite)) return false;
+    const R = 6371000;
+    const toRad = (d) => d * Math.PI / 180;
+    const dLat = toRad(cb[1] - ca[1]);
+    const dLng = toRad(cb[0] - ca[0]);
+    const s = Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(ca[1])) * Math.cos(toRad(cb[1])) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s))) <= 25;
   };
   const [routes,        setRoutes]        = useState([]);
   const [selectedRoute, setSelectedRoute] = useState(null);
@@ -1929,6 +1941,14 @@ const RoutePlanner = ({ user }) => {
       if (resolvedDest) setOriginPrompt(!resolvedOrigin);
 
       if (resolvedOrigin && resolvedDest) {
+        if (isSameLocation(resolvedOrigin, resolvedDest)) {
+          setModes(ROUTABLE_MODES);
+          setPanel('routes');
+          setSearchCollapsed(true);
+          setRouteError('Origin and destination cannot be the same location.');
+          toast('Origin and destination cannot be the same location.', 'error');
+          return;
+        }
         const mappedMode = normalizeRepeatMode(modeParam);
         let reqModes;
         let notice = '';
@@ -2097,7 +2117,7 @@ const RoutePlanner = ({ user }) => {
       const addressName = await reverseGeocode(lng, lat);
 
       // Prevent setting the same location as both origin and destination
-      if (origin && origin.coordinates[0] === lng && origin.coordinates[1] === lat) {
+      if (isSameLocation(originRef.current, { coordinates: [lng, lat] })) {
         toast('Destination cannot be the same as your starting point.', 'error');
         setSaveMsg('');
         return;
@@ -2671,31 +2691,42 @@ const RoutePlanner = ({ user }) => {
     const originNow = originRef.current || origin;
     const destinationNow = (destOverride?.coordinates ? destOverride : null)
       || destinationRef.current || destination;
-    if(!originNow||!destinationNow) return;
+    if(!originNow || !destinationNow) {
+      toast('Please set both origin and destination.', 'warning');
+      return;
+    }
     if(isSameLocation(originNow, destinationNow)){
       toast('Origin and destination cannot be the same location.', 'error');
       setRouteError('Origin and destination cannot be the same location.');
+      setSearchCollapsed(true);
+      setPanel('routes');
       return;
     }
-    if(!modes.length) { toast('Select at least one transport mode.', 'warning'); return; }
-    setRouteError('');
-    setRouteNotice('');
-    const routableModes = modes.filter((mode) => ROUTABLE_MODES.includes(mode));
+    if(!modes.length) { 
+      toast('Select at least one transport mode.', 'warning'); 
+      return; 
+    }
+    // We have valid origin + destination - collapse the search box so the user
+    // sees the route summary pill instead of being asked "Where to?" again.
+    setSearchCollapsed(true);
     setShowModal(false); setRoutes([]); setSelectedRoute(null);
     setMapSelectDestMode(false);
     cancelAnim();
     if(travMarker.current){travMarker.current.remove();travMarker.current=null;}
 
+    const routableModes = modes.filter((mode) => ROUTABLE_MODES.includes(mode));
+
     if (!routableModes.length && modes.includes('transit')) {
       setLoading(false);
       setPanel('routes');
-      setSearchCollapsed(true);
       setActiveModeView('transit');
       clearRouteLayer();
       return;
     }
 
     setLoading(true);
+    setRouteError('');
+    setRouteNotice('');
 
     try {
       const res=await axios.post('/api/route',{
@@ -2716,7 +2747,7 @@ const RoutePlanner = ({ user }) => {
 
       const data=res.data||[];
       if(data.length){
-        setRoutes(data); setPanel('routes'); setSearchCollapsed(true);
+        setRoutes(data); setPanel('routes');
         const first=data[0];
         setSelectedRoute(first);
         setActiveModeView(first.mode);
@@ -2728,11 +2759,13 @@ const RoutePlanner = ({ user }) => {
         const message = 'No routes found. Try different locations.';
         setRouteError(message);
         toast(message, 'warning');
+        setPanel('routes');
       }
     } catch(err){
       const message = err.response?.data?.error || 'Failed to plan route.';
       setRouteError(message);
       toast(message, 'error');
+      setPanel('routes');
     } finally {
       setLoading(false);
     }
@@ -3676,6 +3709,37 @@ const fetchAqi = async (lat, lon) => {
           letter-spacing:0.01em;
           color:var(--text-muted);
         }
+        .rp-origin-prompt{
+          display:flex;
+          align-items:center;
+          gap:10px;
+          flex-wrap:wrap;
+          margin:2px 12px 6px;
+          padding:10px 12px;
+          background:var(--primary-soft,#eaf1eb);
+          border:1px solid rgba(74,124,89,0.22);
+          border-left:3px solid var(--primary,#4A7C59);
+          border-radius:9px;
+          font-size:0.74rem;
+          line-height:1.4;
+          color:var(--text-secondary,#4b5563);
+        }
+        .rp-origin-prompt > span{flex:1 1 150px;min-width:0;}
+        .rp-origin-prompt-btn{
+          flex-shrink:0;
+          border:0;
+          border-radius:7px;
+          padding:7px 10px;
+          background:var(--primary,#4A7C59);
+          color:var(--text-inverse,#fff);
+          font-family:inherit;
+          font-size:0.7rem;
+          font-weight:600;
+          cursor:pointer;
+          transition:background-color 0.15s ease;
+        }
+        .rp-origin-prompt-btn:hover{background:var(--primary-hover,#3d684a);}
+        .rp-origin-prompt-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
         .rp-modes{
           display:grid;
           grid-template-columns:repeat(3,minmax(0,1fr));
@@ -4452,7 +4516,7 @@ const fetchAqi = async (lat, lon) => {
                         origin and destination, with Home/Work/Recent shortcuts. */}
                     <div className="rp-search">
                       <div className="rp-search-head">
-                        <span className="rp-search-title">{origin ? 'Where to?' : 'Where from?'}</span>
+                        <span className="rp-search-title">{origin ? (destination ? 'Route' : 'Where to?') : 'Where from?'}</span>
                         <span className="rp-search-kicker">Compare modes</span>
                       </div>
 
@@ -5013,7 +5077,7 @@ const fetchAqi = async (lat, lon) => {
             })()}
 
             {/* Empty state */}
-            {routes.length===0&&!loading&&!(panel==='routes'&&activeModeView==='transit')&&(
+            {routes.length===0&&!loading&&!routeError&&!(panel==='routes'&&activeModeView==='transit')&&(
               <div className="rp-empty">
                 <div className="rp-empty-ico">
                   <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
