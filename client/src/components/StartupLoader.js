@@ -1,121 +1,202 @@
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
+import { clearAllCache } from '../utils/cache';
 
 /**
  * StartupLoader - handles the initial auth/bootstrap flow.
- * Adds proper error state + retry button when the backend is unreachable
- * (previously: silent 10s timeout → blank fallthrough to Login).
+ *
+ * Connectivity failures are distinct from an invalid session:
+ * - Health / current_user timeouts, aborts and network errors while a bearer
+ *   token is stored show a clear retry screen and KEEP the token. The screen
+ *   retries automatically in the background, and "Try again" retries
+ *   immediately.
+ * - Only a definitive rejection from the server (200 null / 401 / 403 for a
+ *   stored token) clears the token and sends the user to /login?expired=1.
+ * - With no stored token there is no session to protect, so boot proceeds
+ *   to the normal login flow (a Passport session cookie is still honored via
+ *   current_user).
  */
+const AUTO_RETRY_MS = 5000;
+
+const readStoredToken = () => {
+  try { return localStorage.getItem('gr_token'); } catch { return null; }
+};
+
 export default function StartupLoader({ onComplete }) {
+  const [phase, setPhase] = useState('loading'); // 'loading' | 'error'
+  const [slow, setSlow] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const finishedRef = useRef(false);
-  const [error, setError] = useState(null);
-  const [elapsed, setElapsed] = useState(0);
-  const [retryKey, setRetryKey] = useState(0);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+
+  // After 6s in the loading state (no stored token / session-cookie boot),
+  // show the "taking longer than usual" hint.
+  useEffect(() => {
+    if (phase !== 'loading') return undefined;
+    setSlow(false);
+    const timer = setTimeout(() => setSlow(true), 6000);
+    return () => clearTimeout(timer);
+  }, [phase, retryTick]);
+
+  // While the connection-error screen is visible, keep retrying in the background.
+  useEffect(() => {
+    if (phase !== 'error') return undefined;
+    const timer = setInterval(() => {
+      if (!finishedRef.current) setRetryTick((n) => n + 1);
+    }, AUTO_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [phase]);
 
   useEffect(() => {
-    let cancelled = false;
-    let maxTimer = null;
+    if (finishedRef.current) return undefined;
+    let disposed = false;
+    const controller = new AbortController();
 
-    const runInit = async () => {
-      setError(null);
-      setElapsed(0);
-      finishedRef.current = false;
+    const finish = (data) => {
+      if (disposed || finishedRef.current) return;
+      finishedRef.current = true;
+      onCompleteRef.current(data);
+    };
 
-      // After 6s with no resolution, show a "taking longer than usual" hint
-      // but keep trying until the hard 10s timeout.
-      const slowTimer = setTimeout(() => {
-        if (!cancelled && !finishedRef.current) {
-          setElapsed(6);
-        }
-      }, 6000);
+    const showConnectionError = () => {
+      if (disposed || finishedRef.current) return;
+      setRetrying(false);
+      setPhase('error');
+      // Deliberately keep localStorage.gr_token so the next retry can recover.
+    };
 
-      // Hard timeout at 10s - surface as a retryable error instead of
-      // silently dropping through to the login screen.
-      maxTimer = setTimeout(() => {
-        if (!cancelled && !finishedRef.current) {
-          finishedRef.current = true;
-          clearTimeout(slowTimer);
-          setError('timeout');
-        }
-      }, 10000);
+    const expireSession = () => {
+      if (disposed || finishedRef.current) return;
+      try { localStorage.removeItem('gr_token'); } catch { /* ignore */ }
+      clearAllCache();
+      try { window.history.replaceState({}, document.title, '/login?expired=1'); } catch { /* ignore */ }
+      finish(null);
+    };
+
+    const run = async () => {
+      if (phase === 'error') setRetrying(true);
 
       try {
-        // Step 1: Health check ping (fast timeout)
-        try {
-          await axios.get('/health', { timeout: 3500, withCredentials: false });
-        } catch {
-          // If health check fails or in local dev, proceed to try auth check
-        }
-
-        // Step 2: Auth session & token check
-        if (!cancelled && !finishedRef.current) {
+        // One-time OAuth desktop handoff code in the URL.
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlCode = urlParams.get('code');
+        if (urlCode) {
+          try { window.history.replaceState({}, document.title, window.location.pathname); } catch { /* ignore */ }
           try {
-            const urlParams = new URLSearchParams(window.location.search);
-            const urlCode = urlParams.get('code');
-
-            if (urlCode) {
-              window.history.replaceState({}, document.title, window.location.pathname);
-              try {
-                const { data } = await axios.post('/api/auth/exchange', { code: urlCode }, { timeout: 4000 });
-                if (data && data.token) {
-                  localStorage.setItem('gr_token', data.token);
-                  if (!cancelled && !finishedRef.current) {
-                    finishedRef.current = true;
-                    clearTimeout(slowTimer);
-                    clearTimeout(maxTimer);
-                    onComplete(data);
-                    return;
-                  }
-                }
-              } catch (err) {
-                console.warn('OAuth code exchange error:', err);
-              }
-            }
-
-            let token = null;
-            try { token = localStorage.getItem('gr_token'); } catch {}
-
-            const headers = token ? { Authorization: `Bearer ${token}` } : {};
-            const { data } = await axios.get('/api/auth/current_user', { timeout: 3500, headers });
-            if (!cancelled && !finishedRef.current) {
-              finishedRef.current = true;
-              clearTimeout(slowTimer);
-              clearTimeout(maxTimer);
-              onComplete(data);
+            const { data } = await axios.post(
+              '/api/auth/exchange',
+              { code: urlCode },
+              { timeout: 5000, signal: controller.signal }
+            );
+            if (disposed) return;
+            if (data && data.token && data.id) {
+              try { localStorage.setItem('gr_token', data.token); } catch { /* ignore */ }
+              finish(data);
               return;
             }
-          } catch {
-            // Not authenticated - fall through to onComplete(null) below
+          } catch (err) {
+            if (disposed) return;
+            const status = err?.response?.status;
+            // A definitive rejection of the code drops it; fall through to the
+            // normal session check. A network failure/timeout matters only if
+            // there is a stored session token to preserve (handled below).
+            if (!status && readStoredToken()) {
+              showConnectionError();
+              return;
+            }
           }
         }
-      } finally {
-        clearTimeout(slowTimer);
-        if (!cancelled && !finishedRef.current) {
-          finishedRef.current = true;
-          clearTimeout(maxTimer);
-          onComplete(null);
+
+        const tokenAtStart = readStoredToken();
+        if (tokenAtStart) {
+          try {
+            await axios.get('/health', {
+              timeout: 3500,
+              withCredentials: false,
+              signal: controller.signal,
+            });
+          } catch (err) {
+            if (disposed) return;
+            if (readStoredToken()) {
+              showConnectionError();
+              return;
+            }
+            // Token was removed while the health check was in flight; treat
+            // this boot as a normal logged-out startup below.
+          }
         }
+        if (disposed) return;
+
+        const token = readStoredToken();
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+        try {
+          const { data } = await axios.get('/api/auth/current_user', {
+            timeout: 4000,
+            headers,
+            signal: controller.signal,
+          });
+          if (disposed) return;
+          if (data) {
+            finish(data);
+            return;
+          }
+          if (token) {
+            // HTTP 200 + null for a stored bearer token means the server
+            // explicitly rejected it (invalid, expired, or tokenVersion bump).
+            expireSession();
+            return;
+          }
+          finish(null);
+          return;
+        } catch (err) {
+          if (disposed) return;
+          const status = err?.response?.status;
+          if (status === 401 || status === 403) {
+            if (token) {
+              expireSession();
+              return;
+            }
+            finish(null);
+            return;
+          }
+          if (token) {
+            // Timeout, abort, network failure, 5xx, etc. - the server did not
+            // say the token is invalid, so preserve it and offer a retry.
+            showConnectionError();
+            return;
+          }
+          finish(null);
+        }
+      } catch (err) {
+        if (disposed) return;
+        if (readStoredToken()) showConnectionError();
+        else finish(null);
+      } finally {
+        if (!disposed) setRetrying(false);
       }
     };
 
-    runInit();
+    run();
 
     return () => {
-      cancelled = true;
-      clearTimeout(maxTimer);
+      disposed = true;
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onComplete, retryKey]); // retryKey changes when user clicks retry
+  }, [retryTick]);
 
   const handleRetry = () => {
-    setRetryKey((k) => k + 1); // forces the effect to re-run
+    if (finishedRef.current) return;
+    setRetryTick((n) => n + 1);
   };
 
-  // ── Error UI ──
-  if (error === 'timeout') {
+  // ── Connection error UI ──
+  if (phase === 'error') {
     return (
       <div style={S.container}>
-        <div style={S.card}>
+        <div style={S.card} role="alert">
           <div style={S.errorIcon}>
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
@@ -124,15 +205,17 @@ export default function StartupLoader({ onComplete }) {
             </svg>
           </div>
           <div style={S.textCol}>
-            <div style={S.errorTitle}>Connection problem</div>
+            <div style={{ ...S.errorTitle, maxWidth: 320 }}>
+              {"Can't reach the server, it may be waking up"}
+            </div>
             <div style={S.errorSub}>
-              We couldn't reach the GreenRoute server. Check your internet
-              connection and try again.
+              Your session is saved. We'll keep trying in the background.
             </div>
           </div>
-          <button style={S.retryBtn} onClick={handleRetry}>
+          <button type="button" style={S.retryBtn} onClick={handleRetry}>
             Try again
           </button>
+          {retrying && <div style={S.retryingText}>Retrying…</div>}
         </div>
       </div>
     );
@@ -157,7 +240,7 @@ export default function StartupLoader({ onComplete }) {
           <div style={S.brandSub}>Sustainable Navigation</div>
         </div>
 
-        {elapsed >= 6 && (
+        {slow && (
           <div style={S.slowHint}>
             Taking longer than usual - still trying…
           </div>
@@ -264,9 +347,10 @@ const S = {
   },
   errorTitle: {
     fontFamily: "'Newsreader', Georgia, serif",
-    fontSize: '1.5rem',
+    fontSize: '1.35rem',
     fontWeight: 800,
     letterSpacing: '-0.01em',
+    lineHeight: 1.3,
     color: 'var(--text-primary, #1C281F)',
   },
   errorSub: {
@@ -287,5 +371,11 @@ const S = {
     fontSize: '0.95rem',
     cursor: 'pointer',
     boxShadow: '0 4px 12px rgba(74,124,89,0.3)',
+  },
+  retryingText: {
+    fontSize: '0.8rem',
+    color: 'var(--text-secondary, #5F7163)',
+    fontStyle: 'italic',
+    marginTop: -6,
   },
 };

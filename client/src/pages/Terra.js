@@ -7,7 +7,7 @@ import TerraDetail from './terra/TerraDetail';
 import './Terra.css';
 
 /**
- * TERRA — GreenRoute's personal journey experience.
+ * ROAM - GreenRoute's personal journey experience.
  * ?view=record|story|detail&id=...&mode=...  (survives refresh)
  */
 export default function Terra({ user }) {
@@ -21,7 +21,11 @@ export default function Terra({ user }) {
 
   const view = sp.get('view') || 'home';
   const id = sp.get('id');
-  const mode = sp.get('mode') || 'cycling';
+  const requestedMode = sp.get('mode') || 'cycling';
+  // Keep older walk/run deep links usable while recording both as one mode.
+  const mode = ['walking', 'running', 'walkrun'].includes(requestedMode)
+    ? 'walkrun'
+    : 'cycling';
 
   if (view === 'record') {
     return (

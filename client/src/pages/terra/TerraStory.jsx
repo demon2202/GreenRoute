@@ -29,6 +29,105 @@ function drawCoverFrame(ctx, video, width, height, title, caption) {
   ctx.shadowBlur = 0;
 }
 
+/* ── Bounded video-export helpers ──
+   Seeking a paused video back to 0 can temporarily drop readyState below 2;
+   waiting only for `loadeddata` never settles. Poll/listen briefly for any
+   readiness event and always cap the wait so the export UI can recover. */
+function withTimeout(promise, timeoutMs, code) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(code));
+    }, timeoutMs);
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function waitForVideoReady(video, timeoutMs = 8000) {
+  if (video.readyState >= 2 && !video.seeking) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    let poll = null;
+    const onReady = () => {
+      if (video.readyState >= 2) finish();
+    };
+    const onError = () => finish(new Error('video_load_error'));
+    const events = [
+      ['loadeddata', onReady], ['canplay', onReady], ['canplaythrough', onReady],
+      ['seeked', onReady], ['playing', onReady], ['timeupdate', onReady], ['error', onError],
+    ];
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      if (poll) clearInterval(poll);
+      events.forEach(([name, handler]) => video.removeEventListener(name, handler));
+    };
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (err) reject(err); else resolve();
+    };
+    events.forEach(([name, handler]) => video.addEventListener(name, handler));
+    timer = setTimeout(() => finish(new Error('video_ready_timeout')), timeoutMs);
+    poll = setInterval(onReady, 100);
+    onReady();
+  });
+}
+
+function waitForVideoEnded(video, timeoutMs) {
+  if (video.ended) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer = null;
+    const onEnded = () => finish();
+    const onError = () => finish(new Error('video_playback_error'));
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      video.removeEventListener('ended', onEnded);
+      video.removeEventListener('error', onError);
+    };
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (err) reject(err); else resolve();
+    };
+    video.addEventListener('ended', onEnded);
+    video.addEventListener('error', onError);
+    timer = setTimeout(() => finish(new Error('video_playback_timeout')), timeoutMs);
+    if (video.ended) finish();
+  });
+}
+
+const VIDEO_EXPORT_MIME_TYPES = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
+];
+
+function pickVideoExportMimeType() {
+  if (typeof window.MediaRecorder !== 'function') return '';
+  if (typeof HTMLCanvasElement.prototype.captureStream !== 'function') return '';
+  if (typeof window.MediaRecorder.isTypeSupported !== 'function') return 'video/webm';
+  return VIDEO_EXPORT_MIME_TYPES.find((candidate) => window.MediaRecorder.isTypeSupported(candidate)) || '';
+}
+
 const STAT_CARD_DEFS = [
   { key: 'distance', label: 'Distance', format: (a) => `${fmtDist(a.distanceKm)} km` },
   { key: 'time', label: 'Time', format: (a) => fmtDuration(a.durationSec) },
@@ -305,38 +404,46 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
 
   const downloadCaptionedVideo = async () => {
     const video = videoRef.current;
-    if (!videoUrl || !video || !window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {
+    if (!videoUrl || !video) {
+      toast('Add a video before downloading a captioned clip.', true);
+      return;
+    }
+    const mimeType = pickVideoExportMimeType();
+    if (!mimeType) {
       toast('Captioned video export is not supported in this browser.', true);
       return;
     }
+    if (videoExporting) return;
     setVideoExporting(true);
     let frame = 0;
+    let recorder = null;
+    let stream = null;
+    let sourceStream = null;
+    const previousMuted = video.muted;
     try {
       video.pause();
       video.currentTime = 0;
-      await new Promise((resolve, reject) => {
-        if (video.readyState >= 2) resolve();
-        else {
-          video.addEventListener('loadeddata', resolve, { once: true });
-          video.addEventListener('error', reject, { once: true });
-        }
-      });
+      await waitForVideoReady(video, 8000);
+
       const canvas = document.createElement('canvas');
       canvas.width = 720;
       canvas.height = 1280;
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('canvas_unavailable');
-      const stream = canvas.captureStream(30);
-      const sourceStream = video.captureStream?.() || video.mozCaptureStream?.();
-      sourceStream?.getAudioTracks().forEach((track) => stream.addTrack(track));
-      const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-        .find((candidate) => MediaRecorder.isTypeSupported(candidate));
-      if (!mimeType) throw new Error('video_encoder_unavailable');
-      const recorder = new MediaRecorder(stream, { mimeType });
+      stream = canvas.captureStream(30);
+      try {
+        sourceStream = video.captureStream?.() || video.mozCaptureStream?.() || null;
+        sourceStream?.getAudioTracks().forEach((track) => stream.addTrack(track));
+      } catch (audioErr) {
+        // Audio capture is optional; the captioned video still renders.
+        console.warn('Video audio capture unavailable:', audioErr?.message);
+      }
+      recorder = new MediaRecorder(stream, { mimeType });
       const chunks = [];
-      const done = new Promise((resolve, reject) => {
+      let recorderError = null;
+      const done = new Promise((resolve) => {
         recorder.ondataavailable = (event) => { if (event.data?.size) chunks.push(event.data); };
-        recorder.onerror = () => reject(new Error('video_recording_failed'));
+        recorder.onerror = () => { recorderError = new Error('video_recording_failed'); };
         recorder.onstop = resolve;
       });
       const paint = () => {
@@ -346,25 +453,46 @@ export default function TerraStory({ activityId, onDone, onOpenDetail, goHome })
       };
       recorder.start(250);
       drawCoverFrame(ctx, video, canvas.width, canvas.height, title, videoCaption);
-      await video.play();
+      try {
+        await withTimeout(video.play(), 5000, 'video_play_timeout');
+      } catch (playErr) {
+        // Some headless/autoplay policies only allow muted playback.
+        if (playErr && playErr.name === 'NotAllowedError' && !video.muted) {
+          video.muted = true;
+          await withTimeout(video.play(), 5000, 'video_play_timeout');
+        } else {
+          throw playErr;
+        }
+      }
       frame = requestAnimationFrame(paint);
-      await new Promise((resolve) => video.addEventListener('ended', resolve, { once: true }));
+      const durationMs = Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration * 1000 + 4000
+        : 12000;
+      await waitForVideoEnded(video, Math.max(6000, Math.min(20000, durationMs)));
+      if (recorderError) throw recorderError;
       if (recorder.state !== 'inactive') recorder.stop();
-      await done;
+      await withTimeout(done, 5000, 'video_recorder_stop_timeout');
+      if (recorderError) throw recorderError;
       const blob = new Blob(chunks, { type: mimeType });
+      if (!blob.size) throw new Error('video_export_empty');
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.download = `roam-${(title || 'journey').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.webm`;
       link.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast('Captioned WebM video downloaded.');
     } catch (err) {
       console.error('Video export failed:', err);
       toast('Could not render the video in this browser. You can still download the original clip.', true);
     } finally {
       cancelAnimationFrame(frame);
-      video.pause();
+      if (recorder && recorder.state !== 'inactive') {
+        try { recorder.stop(); } catch { /* ignore */ }
+      }
+      try { stream?.getVideoTracks().forEach((track) => track.stop()); } catch { /* ignore */ }
+      try { video.pause(); } catch { /* ignore */ }
+      try { video.muted = previousMuted; } catch { /* ignore */ }
       setVideoExporting(false);
     }
   };

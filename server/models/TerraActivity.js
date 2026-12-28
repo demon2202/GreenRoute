@@ -15,7 +15,7 @@ const RoutePointSchema = new mongoose.Schema(
   {
     lat: { type: Number, required: true },
     lng: { type: Number, required: true },
-    // GPS altitude in metres — only stored when the browser actually
+    // GPS altitude in metres - only stored when the browser actually
     // provides it. `null` means no reliable elevation for that point.
     ele: { type: Number, default: null },
     // epoch ms
@@ -30,17 +30,18 @@ const TerraActivitySchema = new mongoose.Schema(
     title: { type: String, default: '', trim: true, maxlength: 80 },
     // user-written text displayed on the share card (transparent box)
     caption: { type: String, default: '', trim: true, maxlength: 220 },
+    videoCaption: { type: String, default: '', trim: true, maxlength: 120 },
     mode: {
       type: String,
       required: true,
-      enum: ['walking', 'running', 'cycling', 'driving'],
+      enum: ['walkrun', 'walking', 'running', 'cycling', 'driving'],
       default: 'cycling',
     },
-    // story card background choice — solid colour was removed from TERRA, so
+    // story card background choice - solid colour was removed from TERRA, so
     // only 'map' or 'photo'. Old enum values are kept so legacy documents can
     // still be saved; the client reads any legacy 'black'/'color' as 'map'.
     bg: { type: String, enum: ['black', 'map', 'photo', 'color'], default: 'map' },
-    // card map look — 'dark' (black) or 'normal' (standard/colourful).
+    // card map look - 'dark' (black) or 'normal' (standard/colourful).
     // Legacy 'light' values are treated as 'normal' on read.
     mapStyle: { type: String, enum: ['dark', 'normal', 'light'], default: 'dark' },
     // legacy solid-colour value (kept for old documents; no longer written)

@@ -108,7 +108,15 @@ const Settings = ({ user, theme, themeMode, onThemeChange, onUserUpdate }) => {
         email,
         ...(emailChanged ? { currentPassword } : {})
       });
-      if (data && onUserUpdate) onUserUpdate((current) => ({ ...current, ...data }));
+      // An email change bumps tokenVersion server-side and returns a fresh
+      // token for this device. Store it before updating React state so the
+      // next API call cannot race ahead with the revoked token, and never
+      // spread the token into the user object.
+      const { token, ...profile } = data || {};
+      if (token) {
+        try { localStorage.setItem('gr_token', token); } catch { /* ignore storage errors */ }
+      }
+      if (data && onUserUpdate) onUserUpdate((current) => ({ ...current, ...profile }));
       if (data?.displayName) setDisplayName(data.displayName);
       if (data?.email) setEmail(data.email);
       setCurrentPassword('');

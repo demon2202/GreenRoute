@@ -1,5 +1,17 @@
 const mongoose = require('mongoose');
 
+const TerritoryPolygonSchema = new mongoose.Schema({
+    type: {
+        type: String,
+        enum: ['Polygon'],
+        required: true
+    },
+    coordinates: {
+        type: [[[Number]]],
+        required: true
+    }
+}, { _id: false });
+
 const TerritorySchema = new mongoose.Schema({
     owner: {
         type: mongoose.Schema.Types.ObjectId,
@@ -10,6 +22,10 @@ const TerritorySchema = new mongoose.Schema({
     boundary: {
         type: [[Number]], // Array of [lng, lat] coordinates representing the closed polygon loop
         required: true
+    },
+    shape: {
+        type: TerritoryPolygonSchema, // GeoJSON Polygon mirror of boundary for $geoIntersects
+        required: false
     },
     area: {
         type: Number, // Enclosed area in km²
@@ -72,8 +88,9 @@ const TerritorySchema = new mongoose.Schema({
     }]
 });
 
-// Create 2dsphere spatial index on centroid coordinate
+// Create 2dsphere spatial indexes on centroid coordinate and polygon shape
 TerritorySchema.index({ location: '2dsphere' });
+TerritorySchema.index({ shape: '2dsphere' });
 TerritorySchema.index({ createdAt: 1 });
 
 module.exports = mongoose.model('Territory', TerritorySchema);

@@ -13,7 +13,7 @@ import './index.css';
 
 /* ── Route-level code splitting ──
    Each page is loaded on-demand via React.lazy. The initial bundle
-   no longer includes mapbox-gl + every page component — routes load
+   no longer includes mapbox-gl + every page component - routes load
    their chunks only when navigated to. */
 const RoutePlanner = lazy(() => import('./pages/RoutePlanner'));
 const Terra = lazy(() => import('./pages/Terra'));
@@ -29,11 +29,18 @@ axios.defaults.baseURL = process.env.REACT_APP_API_URL || (isLocal ? 'http://loc
 axios.defaults.withCredentials = true;
 axios.defaults.timeout = 25000;
 
-/* Attach Authorization header from localStorage token on every request. */
+/* Attach Authorization only to GreenRoute API requests, never third-party hosts. */
+const isOwnApiRequest = (config) => {
+  try {
+    const base = new URL(config.baseURL || axios.defaults.baseURL || '/', window.location.origin);
+    const target = new URL(config.url || '', base);
+    return target.origin === base.origin && (target.pathname === '/api' || target.pathname.startsWith('/api/'));
+  } catch { return false; }
+};
 axios.interceptors.request.use((config) => {
   try {
     const token = localStorage.getItem('gr_token');
-    if (token) {
+    if (token && isOwnApiRequest(config)) {
       config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -42,12 +49,11 @@ axios.interceptors.request.use((config) => {
 }, (error) => Promise.reject(error));
 
 /* ── 401 response interceptor ──
-   When the JWT expires (or is otherwise invalid), the backend returns
-   401. Without this interceptor, requests silently fail and the user
-   sees empty/loading screens forever. Instead: clear token + cache,
-   redirect to /login so they can re-authenticate.
-   The flag `_grAuthExpired` prevents infinite loops when /api/auth
-   endpoints themselves return 401. */
+   When the session or API token expires the backend returns 401. Without
+   this interceptor, requests silently fail and the user sees empty/loading
+   screens forever. Clear the token + cache and redirect to /login so they
+   can re-authenticate. The flag `_sessionExpiredHandled` prevents infinite
+   loops when /api/auth endpoints themselves return 401. */
 let _sessionExpiredHandled = false;
 axios.interceptors.response.use(
   (resp) => resp,
@@ -80,14 +86,14 @@ function App() {
       return stored || 'light';
     } catch { return 'light'; }
   });
-
-  // Resolve 'auto' theme → 'light' or 'dark' based on OS preference
-  const resolvedTheme = React.useMemo(() => {
-    if (theme !== 'auto') return theme;
+  const [systemTheme, setSystemTheme] = useState(() => {
     try {
       return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     } catch { return 'light'; }
-  }, [theme]);
+  });
+
+  // Resolve 'auto' theme → 'light' or 'dark' based on OS preference
+  const resolvedTheme = theme === 'auto' ? systemTheme : theme;
 
   // Listen for OS theme changes while in 'auto' mode
   React.useEffect(() => {
@@ -95,9 +101,8 @@ function App() {
     let mq;
     try {
       mq = window.matchMedia('(prefers-color-scheme: dark)');
-      const handler = () => setTheme((t) => (t === 'auto' ? 'auto' : t));
-      // Trigger re-render by toggling a noop state — resolvedTheme is memoized
-      // so we just force a re-render by incrementing a counter via setTheme identity
+      const handler = (event) => setSystemTheme(event.matches ? 'dark' : 'light');
+      setSystemTheme(mq.matches ? 'dark' : 'light');
       mq.addEventListener('change', handler);
       return () => mq.removeEventListener('change', handler);
     } catch { /* noop */ }
@@ -150,7 +155,7 @@ function App() {
     try {
       await axios.post('/api/theme', { theme: newTheme });
     } catch (err) {
-      // Don't revert — user preference should still apply locally
+      // Don't revert - user preference should still apply locally
       // eslint-disable-next-line no-console
       console.error('Theme sync error:', err);
     }
@@ -185,13 +190,14 @@ function App() {
                         <Suspense fallback={<RouteLoader />}>
                           <Routes>
                             <Route path="/" element={<RoutePlanner user={user} />} />
-                            <Route path="/terra" element={<Terra user={user} />} />
+                            <Route path="/roam" element={<Terra user={user} />} />
+                            <Route path="/terra" element={<Navigate to="/roam" replace />} />
                             <Route path="/leaderboard" element={<Leaderboard user={user} />} />
                             <Route path="/territory" element={<Territories user={user} theme={resolvedTheme} />} />
                             <Route path="/history" element={<TripHistory user={user} />} />
                             <Route path="/preferences" element={<Preferences user={user} />} />
                             <Route path="/saved" element={<SavedPlaces user={user} />} />
-                            <Route path="/settings" element={<Settings user={user} theme={resolvedTheme} themeMode={theme} onThemeChange={updateTheme} />} />
+                            <Route path="/settings" element={<Settings user={user} theme={resolvedTheme} themeMode={theme} onThemeChange={updateTheme} onUserUpdate={setUser} />} />
                             <Route path="*" element={<Navigate to="/" replace />} />
                           </Routes>
                         </Suspense>
@@ -217,7 +223,7 @@ function RouteLoader() {
     <div style={{
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       minHeight: '60vh', flexDirection: 'column', gap: 14,
-      fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+      fontFamily: "'Outfit', system-ui, sans-serif",
     }}>
       <div style={{
         width: 34, height: 34, borderRadius: '50%',

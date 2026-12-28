@@ -10,7 +10,8 @@ function generateToken(user) {
     const userId = (user._id || user.id).toString();
     const payload = JSON.stringify({
         id: userId,
-        ts: Date.now()
+        ts: Date.now(),
+        version: Number.isInteger(user.tokenVersion) ? user.tokenVersion : 0
     });
     const b64 = Buffer.from(payload).toString('base64url');
     const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(b64).digest('base64url');
@@ -44,11 +45,11 @@ function verifyToken(token) {
         const data = JSON.parse(jsonStr);
         if (!data || !data.id) return null;
 
-        // 30 days token expiration
+        // 30-day lifetime, with no future timestamps or malformed timestamp types.
         const MAX_AGE = 30 * 24 * 60 * 60 * 1000;
-        if (Date.now() - data.ts > MAX_AGE) {
-            return null;
-        }
+        if (!Number.isFinite(data.ts) || data.ts > Date.now() + 60000) return null;
+        if (Date.now() - data.ts > MAX_AGE) return null;
+        if (data.version !== undefined && !Number.isInteger(data.version)) return null;
 
         return data;
     } catch {

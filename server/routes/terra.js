@@ -4,7 +4,9 @@ const https = require('https');
 const multer = require('multer');
 
 const TerraActivity = require('../models/TerraActivity');
+const TerraVideo = require('../models/TerraVideo');
 const { ensureAuth } = require('../middleware/auth');
+const asyncHandler = require('../middleware/asyncHandler');
 const {
   computeMetrics,
   ecoMetrics,
@@ -13,7 +15,7 @@ const {
 } = require('../utils/terraMath');
 
 /* ─────────────────────────────────────────────────────────────
-   Photo upload (multipart) — stored as base64 data URI in MongoDB.
+   Photo upload (multipart) - stored as base64 data URI in MongoDB.
    No files written to disk. The photo lives inside the activity
    document, so everything is self-contained and survives restarts.
 ───────────────────────────────────────────────────────────── */
@@ -28,6 +30,59 @@ const upload = multer({
   },
 });
 
+const videoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 12 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!file || !['video/mp4', 'video/webm', 'video/quicktime'].includes(file.mimetype)) {
+      return cb(new Error('Choose an MP4, WebM, or MOV video.'));
+    }
+    cb(null, true);
+  },
+});
+
+// L-05: reject header-only/tiny files and unknown MP4 brands / non-WebM EBML.
+const MIN_VIDEO_BYTES = 1024;
+const VALID_FTYP_BRANDS = new Set([
+  'isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'iso7', 'iso8', 'iso9',
+  'mp41', 'mp42', 'avc1', 'av01', 'hvc1', 'hev1', 'dby1', 'dav1',
+  'M4V ', 'M4VH', 'M4VP', 'qt  ',
+  '3gp4', '3gp5', '3gp6', '3gp7', '3gp8', '3gp9', '3g2a', '3g2b', '3g2c',
+  'dash', 'msnv', 'MSNV', 'NDAS', 'ndas', 'F4V ', 'f4v ', 'mmp4', 'mp71',
+]);
+
+function detectVideoMime(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+
+  // WebM: EBML magic + DocType "webm" inside the EBML header (first 128 bytes).
+  if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+    const limit = Math.min(buffer.length - 7, 128);
+    for (let i = 4; i <= limit; i++) {
+      if (buffer[i] === 0x42 && buffer[i + 1] === 0x82 && buffer[i + 2] === 0x84) {
+        return buffer.subarray(i + 3, i + 7).toString('ascii') === 'webm' ? 'video/webm' : null;
+      }
+    }
+    return null;
+  }
+
+  // ISO BMFF (MP4/MOV/3GP): ftyp box with a recognized brand.
+  if (buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buffer.subarray(8, 12).toString('ascii');
+    if (!VALID_FTYP_BRANDS.has(brand)) return null;
+    return brand === 'qt  ' ? 'video/quicktime' : 'video/mp4';
+  }
+  return null;
+}
+
+function detectImageMime(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png';
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  if (buffer.subarray(0, 6).toString('ascii') === 'GIF87a' || buffer.subarray(0, 6).toString('ascii') === 'GIF89a') return 'image/gif';
+  return null;
+}
+
 router.post('/media', ensureAuth, (req, res) => {
   upload.single('photo')(req, res, (err) => {
     if (err) {
@@ -35,22 +90,25 @@ router.post('/media', ensureAuth, (req, res) => {
       return res.status(400).json({ error: message });
     }
     if (!req.file) return res.status(400).json({ error: 'No image provided' });
-    // Convert to base64 data URI — stored directly in MongoDB, no file system
+    const detectedMime = detectImageMime(req.file.buffer);
+    if (!detectedMime) return res.status(400).json({ error: 'Invalid or unsupported image file.' });
+    // Convert to base64 data URI - stored directly in MongoDB, no file system.
+    // The MIME type is set from file bytes, never from the multipart declaration.
     const base64 = req.file.buffer.toString('base64');
-    const dataUri = `data:${req.file.mimetype};base64,${base64}`;
+    const dataUri = `data:${detectedMime};base64,${base64}`;
     res.status(201).json({ url: dataUri });
   });
 });
 
 /* ─────────────────────────────────────────────────────────────
-   Free map tiles proxy — multi-source so a card map ALWAYS gets a
+   Free map tiles proxy - multi-source so a card map ALWAYS gets a
    real basemap. Sources tried in order until one succeeds:
      normal/light → OSM standard → Carto Voyager → Carto Positron
      dark         → OSM standard (client inverts it to a black map)
                     → Carto Positron (still light, so the client
                       invert keeps visible streets)
      carto_dark   → Carto dark-matter (legacy/no-filter black)
-   Fetched server-side (Node 14/16+ via the built-in https module — no global
+   Fetched server-side (Node 14/16+ via the built-in https module - no global
    fetch required), returned with long cache headers + LRU.
 ───────────────────────────────────────────────────────────── */
 const TILE_SUBDOMAINS = ['a', 'b', 'c', 'd'];
@@ -84,7 +142,7 @@ function tileUrl(src, z, x, y) {
 }
 
 /* Fetch a remote binary over HTTPS with the built-in https module. Uses NO
-   global fetch(), so the tile proxy works on Node 14/16/18+ alike — a Node
+   global fetch(), so the tile proxy works on Node 14/16/18+ alike - a Node
    version without fetch used to make every tile silently fail with a 502. */
 function httpsGetBuffer(url, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
@@ -107,7 +165,7 @@ function httpsGetBuffer(url, timeoutMs = 15000) {
   });
 }
 
-router.get('/tile/:z/:x/:y', ensureAuth, async (req, res) => {
+router.get('/tile/:z/:x/:y', ensureAuth, asyncHandler(async (req, res) => {
   const z = Number(req.params.z);
   const x = Number(req.params.x);
   const y = Number(req.params.y);
@@ -118,8 +176,11 @@ router.get('/tile/:z/:x/:y', ensureAuth, async (req, res) => {
   if (z < 1 || z > 19 || x < 0 || x >= maxTiles || y < 0 || y >= maxTiles) {
     return res.status(400).json({ error: 'Tile out of range' });
   }
-  const style = String(req.query.style || 'normal');
-  const sources = TILE_SOURCES[style] || TILE_SOURCES.normal;
+  const requestedStyle = typeof req.query.style === 'string' ? req.query.style : '';
+  const style = Object.prototype.hasOwnProperty.call(TILE_SOURCES, requestedStyle)
+    ? requestedStyle
+    : 'normal';
+  const sources = TILE_SOURCES[style];
 
   // Cache hit (keyed by style so each theme keeps its own tiles)
   const styleKey = `${style}/${z}/${x}/${y}`;
@@ -161,12 +222,14 @@ router.get('/tile/:z/:x/:y', ensureAuth, async (req, res) => {
 
   console.warn('[terra tile]', styleKey, lastErr ? lastErr.message : 'no source');
   res.status(502).json({ error: 'Tile source unavailable' });
-});
+}));
 
 /* ─────────────────────────────────────────────────────────────
    Helpers
 ───────────────────────────────────────────────────────────── */
-const MODES = new Set(['walking', 'running', 'cycling', 'driving']);
+// New ROAM recordings support rides and a combined walk/run activity.
+// Legacy modes stay readable in stored documents, but cannot be started anew.
+const MODES = new Set(['walkrun', 'cycling']);
 
 function sanitizeText(v, max) {
   return String(v || '')
@@ -176,7 +239,7 @@ function sanitizeText(v, max) {
 }
 
 // Photo field accepts either:
-//   • a base64 data URI (data:image/...;base64,...) — stored in MongoDB
+//   • a base64 data URI (data:image/...;base64,...) - stored in MongoDB
 //   • a relative path /uploads/terra/<hex>.<ext>   (legacy local storage)
 //   • an absolute URL to THIS app's own API host   (legacy deployed split origin)
 // Anything else is rejected.
@@ -191,10 +254,17 @@ function ownPhotoOrigin(origin) {
 function safePhotoPath(v) {
   const s = typeof v === 'string' ? v.trim() : '';
   if (!s) return '';
-  // Base64 data URI — the new primary storage method
+  // Base64 data URI - the new primary storage method
   if (s.startsWith('data:image/')) {
     if (!DATA_URI_RE.test(s)) {
       throw Object.assign(new Error('Invalid image data.'), { status: 400 });
+    }
+    const comma = s.indexOf(',');
+    const bytes = Buffer.from(s.slice(comma + 1), 'base64');
+    const detectedMime = detectImageMime(bytes);
+    const declaredMime = s.slice(5, comma).split(';')[0];
+    if (!detectedMime || detectedMime !== declaredMime) {
+      throw Object.assign(new Error('Image bytes do not match a supported image format.'), { status: 400 });
     }
     return s.slice(0, 20_000_000); // ~15MB max (base64 of ~11MB original)
   }
@@ -204,16 +274,16 @@ function safePhotoPath(v) {
     try {
       const u = new URL(s);
       if (!ownPhotoOrigin(u.origin)) {
-        throw Object.assign(new Error('Invalid photo URL — use a photo you uploaded to TERRA.'), { status: 400 });
+        throw Object.assign(new Error('Invalid photo URL - use a photo you uploaded to TERRA.'), { status: 400 });
       }
       pathOnly = u.pathname;
     } catch (err) {
       if (err && err.status) throw err;
-      throw Object.assign(new Error('Invalid photo URL — use a photo you uploaded to TERRA.'), { status: 400 });
+      throw Object.assign(new Error('Invalid photo URL - use a photo you uploaded to TERRA.'), { status: 400 });
     }
   }
   if (!PHOTO_PATH_RE.test(pathOnly)) {
-    throw Object.assign(new Error('Invalid photo path — use a photo you uploaded to TERRA.'), { status: 400 });
+    throw Object.assign(new Error('Invalid photo path - use a photo you uploaded to TERRA.'), { status: 400 });
   }
   return pathOnly.slice(0, 400);
 }
@@ -227,14 +297,14 @@ function sanitizeCardStats(v) {
 const STAT_ORDER = ['distance', 'time', 'avgSpeed', 'maxSpeed', 'elevation', 'eco'];
 
 function normalizeMapStyle(v) {
-  // 'light' was an early experiment (near-white map) — map it to the
+  // 'light' was an early experiment (near-white map) - map it to the
   // standard colourful 'normal' so nothing ever renders white.
   return v === 'dark' ? 'dark' : 'normal';
 }
 
 /**
  * Compute final authoritative activity from a submitted track.
- * Server derives every metric itself from the GPS points — client numbers
+ * Server derives every metric itself from the GPS points - client numbers
  * are never trusted.
  */
 function buildActivity(userId, body) {
@@ -258,11 +328,6 @@ function buildActivity(userId, body) {
   if (dur < 1) throw Object.assign(new Error('Activity duration must be at least 1 second'), { status: 400 });
 
   const m = computeMetrics(route, mode, dur);
-  if (m.distanceKm < 0.001) {
-    // A track that really produced ~0 distance is allowed but pointless;
-    // still let it save with 0 so the user sees an honest result.
-  }
-
   const eco = ecoMetrics(mode, m.distanceKm);
 
   const now = new Date();
@@ -301,23 +366,80 @@ function buildActivity(userId, body) {
 function defaultTitle(mode, startMs) {
   const h = new Date(startMs).getHours();
   const part = h < 5 ? 'Night' : h < 12 ? 'Morning' : h < 17 ? 'Afternoon' : h < 21 ? 'Evening' : 'Night';
-  const modeLabel = { walking: 'Walk', running: 'Run', cycling: 'Ride', driving: 'Drive' }[mode] || 'Activity';
+  const modeLabel = { walkrun: 'Walk + Run', walking: 'Walk', running: 'Run', cycling: 'Ride', driving: 'Drive' }[mode] || 'Activity';
   return `${part} ${modeLabel}`;
 }
 
 /* ─────────────────────────────────────────────────────────────
-   CRUD (all scoped to the authenticated user — ownership enforced)
+   CRUD (all scoped to the authenticated user - ownership enforced)
 ───────────────────────────────────────────────────────────── */
+// Downsample a recorded route for gallery previews. The list endpoint must not
+// ship full tracks (thousands of points × 100 activities was a multi-MB payload
+// that stalled the home screen). 80 points are plenty for a thumbnail.
+function previewRoute(route) {
+  const pts = Array.isArray(route) ? route : [];
+  if (pts.length <= 80) return pts;
+  const step = (pts.length - 1) / 79;
+  const out = [];
+  for (let i = 0; i < 80; i++) out.push(pts[Math.round(i * step)]);
+  return out;
+}
+
 router.get('/activities', ensureAuth, async (req, res) => {
   try {
-    const docs = await TerraActivity.find({ user: req.user.id })
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean();
-    res.json(docs);
+    const [docs, videoIds] = await Promise.all([
+      TerraActivity.find({ user: req.user.id })
+        .sort({ startTime: -1, createdAt: -1 })
+        .limit(100)
+        .lean(),
+      TerraVideo.find({ user: req.user.id }).select('activity').lean(),
+    ]);
+    const withVideo = new Set(videoIds.map((v) => String(v.activity)));
+    // Never send stored photos (base64 data URIs, up to 15 MB each) or full
+    // routes in the list response. Cards fetch the photo lazily from
+    // /activities/:id/photo and draw from previewRoute.
+    const light = docs.map(({ photo, route, ...rest }) => ({
+      ...rest,
+      hasPhoto: Boolean(photo),
+      hasVideo: withVideo.has(String(rest._id)),
+      previewRoute: previewRoute(route),
+    }));
+    res.json(light);
   } catch (err) {
     console.error('[terra list]', err.message);
     res.status(500).json({ error: 'Failed to load journeys.' });
+  }
+});
+
+// Stream a stored journey photo. The browser cannot attach a Bearer token to
+// <img src>, so the client fetches this with axios as a blob and caches it.
+router.get('/activities/:id/photo', ensureAuth, async (req, res) => {
+  try {
+    const doc = await TerraActivity.findOne({ _id: req.params.id, user: req.user.id })
+      .select('photo')
+      .lean();
+    if (!doc || !doc.photo) return res.status(404).json({ error: 'No photo for this journey.' });
+
+    const photo = doc.photo;
+    if (photo.startsWith('data:image/')) {
+      const comma = photo.indexOf(',');
+      const meta = photo.slice(5, comma);
+      const mime = meta.split(';')[0] || 'image/jpeg';
+      const buf = Buffer.from(photo.slice(comma + 1), 'base64');
+      res.set('Cache-Control', 'private, max-age=86400');
+      res.type(mime).send(buf);
+      return;
+    }
+    // Legacy /uploads path - served by express.static on the same host.
+    if (PHOTO_PATH_RE.test(photo)) {
+      res.set('Cache-Control', 'private, max-age=86400');
+      return res.redirect(302, photo);
+    }
+    return res.status(404).json({ error: 'No photo for this journey.' });
+  } catch (err) {
+    if (err.name === 'CastError') return res.status(404).json({ error: 'Journey not found.' });
+    console.error('[terra photo]', err.message);
+    res.status(500).json({ error: 'Failed to load photo.' });
   }
 });
 
@@ -341,11 +463,109 @@ router.post('/activities', ensureAuth, async (req, res) => {
   }
 });
 
+router.post('/activities/:id/video', ensureAuth, (req, res) => {
+  videoUpload.single('video')(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      const message = uploadErr.code === 'LIMIT_FILE_SIZE'
+        ? 'Video is too large (maximum 12 MB).'
+        : uploadErr.message || 'Video upload failed.';
+      return res.status(400).json({ error: message });
+    }
+    if (!req.file) return res.status(400).json({ error: 'Choose a video to upload.' });
+    if (req.file.buffer.length < MIN_VIDEO_BYTES) {
+      return res.status(400).json({ error: 'Video is too small (minimum 1 KB).' });
+    }
+
+    const detectedMime = detectVideoMime(req.file.buffer);
+    if (!detectedMime || (req.file.mimetype !== detectedMime && !(req.file.mimetype === 'application/octet-stream' && detectedMime === 'video/mp4'))) {
+      return res.status(400).json({ error: 'Video bytes do not match a supported MP4, WebM, or MOV file.' });
+    }
+
+    try {
+      const activity = await TerraActivity.findOne({ _id: req.params.id, user: req.user.id }).select('_id').lean();
+      if (!activity) return res.status(404).json({ error: 'Journey not found.' });
+      await TerraVideo.findOneAndUpdate(
+        { activity: activity._id, user: req.user.id },
+        { $set: { mimeType: detectedMime, data: req.file.buffer, size: req.file.size, updatedAt: new Date() } },
+        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+      );
+      return res.status(201).json({ hasVideo: true, size: req.file.size, mimeType: detectedMime });
+    } catch (err) {
+      if (err.name === 'CastError') return res.status(404).json({ error: 'Journey not found.' });
+      console.error('[terra video upload]', err.message);
+      return res.status(500).json({ error: 'Could not save this video.' });
+    }
+  });
+});
+
+/* With .lean(), mongoose can hand back BSON Binary instead of a Node Buffer.
+   Binary.length is a *method*, which produced an invalid Content-Length
+   header and broke video playback. Normalise before touching bytes. */
+function binaryToBuffer(raw) {
+  if (Buffer.isBuffer(raw)) return raw;
+  if (raw && typeof raw.value === 'function') {
+    const value = raw.value(true);
+    if (Buffer.isBuffer(value)) return value;
+    if (value?.buffer) return Buffer.from(value.buffer);
+  }
+  if (raw?.buffer) return Buffer.from(raw.buffer);
+  return Buffer.from(raw || []);
+}
+
+router.get('/activities/:id/video', ensureAuth, async (req, res) => {
+  try {
+    const video = await TerraVideo.findOne({ activity: req.params.id, user: req.user.id }).lean();
+    if (!video) return res.status(404).json({ error: 'No video for this journey.' });
+    const data = binaryToBuffer(video.data);
+    const range = req.headers.range;
+    res.set({
+      'Accept-Ranges': 'bytes',
+      'Content-Type': video.mimeType,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (!match) return res.status(416).set('Content-Range', `bytes */${data.length}`).end();
+      let start = match[1] ? Number(match[1]) : 0;
+      let end = match[2] ? Number(match[2]) : data.length - 1;
+      if (!match[1] && match[2]) {
+        const suffix = Number(match[2]);
+        start = Math.max(0, data.length - suffix);
+        end = data.length - 1;
+      }
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || start >= data.length) {
+        return res.status(416).set('Content-Range', `bytes */${data.length}`).end();
+      }
+      end = Math.min(end, data.length - 1);
+      res.status(206).set({ 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${data.length}` });
+      return res.end(data.subarray(start, end + 1));
+    }
+    res.set('Content-Length', data.length);
+    return res.end(data);
+  } catch (err) {
+    if (err.name === 'CastError') return res.status(404).json({ error: 'Journey not found.' });
+    console.error('[terra video get]', err.message);
+    return res.status(500).json({ error: 'Could not load this video.' });
+  }
+});
+
+router.delete('/activities/:id/video', ensureAuth, async (req, res) => {
+  try {
+    await TerraVideo.findOneAndDelete({ activity: req.params.id, user: req.user.id });
+    return res.json({ hasVideo: false });
+  } catch (err) {
+    if (err.name === 'CastError') return res.status(404).json({ error: 'Journey not found.' });
+    return res.status(500).json({ error: 'Could not remove this video.' });
+  }
+});
+
 router.get('/activities/:id', ensureAuth, async (req, res) => {
   try {
     const doc = await TerraActivity.findOne({ _id: req.params.id, user: req.user.id }).lean();
     if (!doc) return res.status(404).json({ error: 'Journey not found.' });
-    res.json(doc);
+    const hasVideo = await TerraVideo.exists({ activity: doc._id, user: req.user.id });
+    res.json({ ...doc, hasVideo: Boolean(hasVideo) });
   } catch (err) {
     if (err.name === 'CastError') return res.status(404).json({ error: 'Journey not found.' });
     console.error('[terra get]', err.message);
@@ -363,7 +583,8 @@ router.patch('/activities/:id', ensureAuth, async (req, res) => {
     const b = req.body || {};
     if (b.title !== undefined) doc.title = sanitizeText(b.title, 80);
     if (b.caption !== undefined) doc.caption = sanitizeText(b.caption, 220);
-    // Only Map and Photo exist now — any stray colour value is coerced to Map.
+    if (b.videoCaption !== undefined) doc.videoCaption = sanitizeText(b.videoCaption, 120);
+    // Only Map and Photo exist now - any stray colour value is coerced to Map.
     if (b.bg !== undefined) doc.bg = ['map', 'photo'].includes(b.bg) ? b.bg : 'map';
     if (b.mapStyle !== undefined) doc.mapStyle = normalizeMapStyle(b.mapStyle);
     if (b.cardStats !== undefined) {
@@ -392,6 +613,11 @@ router.delete('/activities/:id', ensureAuth, async (req, res) => {
   try {
     const doc = await TerraActivity.findOneAndDelete({ _id: req.params.id, user: req.user.id });
     if (!doc) return res.status(404).json({ error: 'Journey not found.' });
+    try {
+      await TerraVideo.deleteOne({ activity: doc._id });
+    } catch (cleanupErr) {
+      console.error('[terra delete video]', cleanupErr.message);
+    }
     res.json({ message: 'Journey deleted.' });
   } catch (err) {
     if (err.name === 'CastError') return res.status(404).json({ error: 'Journey not found.' });

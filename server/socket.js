@@ -1,4 +1,5 @@
 const { Server } = require("socket.io");
+const User = require('./models/User');
 
 const ALLOWED_ORIGINS = [
     process.env.CLIENT_URL,
@@ -25,58 +26,57 @@ const setupSocket = (server) => {
         },
     });
 
-    let devBypassWarned = false;
-
     // Middleware: authenticate socket connections via session OR auth token
-    io.use((socket, next) => {
-        const session = socket.request?.session;
-        // 1. Check Passport session cookie (desktop / same-origin)
-        if (session && session.passport && session.passport.user) {
-            // Expose the authenticated user id so handlers can scope their
-            // events to this user (same as the Bearer-token path below).
-            socket.userId = String(session.passport.user);
-            return next();
-        }
-
-        // 2. Check auth token in handshake (mobile / cross-origin)
-        const token = socket.handshake?.auth?.token ||
-            (socket.handshake?.headers?.authorization?.startsWith('Bearer ')
-                ? socket.handshake.headers.authorization.slice(7).trim()
-                : null);
-
-        if (token) {
-            const { verifyToken } = require('./utils/token');
-            const decoded = verifyToken(token);
-            if (decoded && decoded.id) {
-                socket.userId = decoded.id;
-                return next();
+    io.use(async (socket, next) => {
+        try {
+            const session = socket.request?.session;
+            // 1. Check Passport session cookie (desktop / same-origin)
+            if (session && session.passport && session.passport.user) {
+                const sessionUser = await User.findById(String(session.passport.user))
+                    .select('_id')
+                    .lean();
+                if (sessionUser) {
+                    // Expose the authenticated user id so handlers can scope their
+                    // events to this user (same as the Bearer-token path below).
+                    socket.userId = String(sessionUser._id);
+                    return next();
+                }
             }
-        }
 
-        // In development, allow all connections so local testing still works.
-        // A loud one-time warning is printed so this is never silently active.
-        if (process.env.NODE_ENV !== 'production') {
-            if (!devBypassWarned) {
-                devBypassWarned = true;
-                console.warn('[SECURITY WARNING] Socket.io auth bypass is ACTIVE — unauthenticated connections are allowed. Do NOT use in production.');
+            // 2. Check auth token in handshake (mobile / cross-origin)
+            const token = socket.handshake?.auth?.token ||
+                (socket.handshake?.headers?.authorization?.startsWith('Bearer ')
+                    ? socket.handshake.headers.authorization.slice(7).trim()
+                    : null);
+
+            if (token) {
+                const { verifyToken } = require('./utils/token');
+                const decoded = verifyToken(token);
+                if (decoded && decoded.id) {
+                    const user = await User.findById(decoded.id)
+                        .select('_id tokenVersion')
+                        .lean();
+                    if (user) {
+                        const tokenVersion = Number.isInteger(decoded.version) ? decoded.version : 0;
+                        const currentVersion = Number.isInteger(user.tokenVersion) ? user.tokenVersion : 0;
+                        if (tokenVersion === currentVersion) {
+                            socket.userId = String(user._id);
+                            return next();
+                        }
+                    }
+                }
             }
-            return next();
+
+            // No unauthenticated fallback: every environment requires auth.
+            next(new Error('Unauthorized: please log in first'));
+        } catch (err) {
+            console.error('[socket auth] authentication check failed:', err.message);
+            next(new Error('Unauthorized: please log in first'));
         }
-        next(new Error('Unauthorized: please log in first'));
     });
 
     io.on('connection', (socket) => {
-        const interval = setInterval(() => {
-            socket.emit('transitUpdate', {
-                line: 'Metro Line 2',
-                status: 'delayed',
-                delay: '5 minutes',
-            });
-        }, 15000);
-
-        socket.on('disconnect', () => {
-            clearInterval(interval);
-        });
+        if (socket.userId) socket.join(`user:${socket.userId}`);
     });
 
     return io;

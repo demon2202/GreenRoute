@@ -1219,6 +1219,9 @@ const RoutePlanner = ({ user }) => {
   const [activeStep,    setActiveStep]    = useState(null);
   const [isNavigating,  setIsNavigating]  = useState(false);
   const [saveMsg,       setSaveMsg]       = useState('');
+  const [routeError,    setRouteError]    = useState('');
+  const [routeNotice,   setRouteNotice]   = useState('');
+  const [originPrompt,  setOriginPrompt]  = useState(false);
   const [mapStyle,      setMapStyle]      = useState(() => readMapStyle() === 'dark' ? 'dark-v11' : 'streets-v12');
   const [traffic,       setTraffic]       = useState(false);
   const [voiceOn,       setVoiceOn]       = useState(false);
@@ -1252,6 +1255,9 @@ const RoutePlanner = ({ user }) => {
   const watchIdRef = useRef(null);
   const physicalTraveledKmRef = useRef(0);
   const lastGPSCoordRef = useRef(null);
+  const physicalTravelAnchorRef = useRef(null);
+  const physicalTravelAnchorAccuracyRef = useRef(0);
+  const arrivalRejectedRef = useRef(false);
   const isTripVerifiedRef = useRef(false);
   /* Compass / follow-mode state - for the persistent recenter-and-orient button */
   const [userHeading, setUserHeading] = useState(null);
@@ -1272,6 +1278,8 @@ const RoutePlanner = ({ user }) => {
   const selectedRouteRef = useRef(selectedRoute);
   useEffect(() => { selectedRouteRef.current = selectedRoute; }, [selectedRoute]);
   const selectRouteRef = useRef(null);
+  const toggleTrafficRef = useRef(null);
+  const toggleStyleRef = useRef(null);
   const voiceOnRef = useRef(voiceOn);
   useEffect(() => { voiceOnRef.current = voiceOn; }, [voiceOn]);
   const originRef = useRef(origin);
@@ -1698,8 +1706,8 @@ const RoutePlanner = ({ user }) => {
         clearAll(); return;
       }
       if (e.key==='v'||e.key==='V') { setVoiceOn(v=>!v); return; }
-      if (e.key==='t'||e.key==='T') { toggleTraffic(); return; }
-      if (e.key==='s'||e.key==='S') { toggleStyle(); return; }
+      if (e.key==='t'||e.key==='T') { toggleTrafficRef.current?.(); return; }
+      if (e.key==='s'||e.key==='S') { toggleStyleRef.current?.(); return; }
       if (e.key==='n'||e.key==='N') { if (selectedRoute) startNav(selectedRoute); return; }
       if ((e.ctrlKey||e.metaKey)&&e.key==='Enter') { e.preventDefault(); if (origin&&destination) setShowModal(true); return; }
       if (e.key==='Tab'&&routes.length>1) {
@@ -1783,51 +1791,82 @@ const RoutePlanner = ({ user }) => {
       const params = new URLSearchParams(window.location.search);
       const toParam = params.get('to');
       const fromParam = params.get('from');
-      const modeParam = params.get('mode');
+      const fromCoordsParam = params.get('from_coords');
+      const toCoordsParam = params.get('to_coords');
+      const modeParam = (params.get('mode') || '').trim().toLowerCase();
 
-      if (!toParam && !fromParam) return;
+      const parseCoordPair = (value) => {
+        if (!value) return null;
+        const parts = String(value).split(',').map((part) => Number(part.trim()));
+        if (parts.length !== 2 || !parts.every(Number.isFinite)) return null;
+        const [lng, lat] = parts;
+        if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+        return [lng, lat];
+      };
+      const normalizeRepeatMode = (raw) => {
+        if (!raw) return '';
+        if (/^(walk|walking|walkrun|walk run)$/.test(raw)) return 'walking';
+        if (/^(bike|bicycle|cycle|cycling)$/.test(raw)) return 'cycling';
+        if (/^(drive|driving|car)$/.test(raw)) return 'driving';
+        if (/^(bus|transit|public transit|public_transit)$/.test(raw)) return 'transit';
+        return '';
+      };
+
+      // Saved Places "Plan route" stores a quick destination before navigating.
+      // Read + clear it before the no-query early return so it is never dropped.
+      const quickDestStr = sessionStorage.getItem('gr_quick_destination');
+      let quickDest = null;
+      if (quickDestStr) {
+        sessionStorage.removeItem('gr_quick_destination');
+        try {
+          const qd = JSON.parse(quickDestStr);
+          if (qd && Array.isArray(qd.coordinates) && qd.coordinates.length === 2 &&
+              qd.coordinates.every(Number.isFinite)) {
+            quickDest = qd;
+          }
+        } catch { /* ignore malformed quick destination */ }
+      }
+
+      if (!toParam && !fromParam && !fromCoordsParam && !toCoordsParam && !quickDest) return;
 
       let resolvedOrigin = null;
       let resolvedDest = null;
 
-      if (fromParam) {
-        resolvedOrigin = await geocodeAddress(fromParam);
+      if (fromParam || fromCoordsParam) {
+        const coords = parseCoordPair(fromCoordsParam);
+        if (coords) resolvedOrigin = { coordinates: coords, name: fromParam || 'Starting point' };
+        else if (fromParam) resolvedOrigin = await geocodeAddress(fromParam);
         if (resolvedOrigin) {
+          originRef.current = resolvedOrigin;
           setOrigin(resolvedOrigin);
           placePin('origin', resolvedOrigin.coordinates);
-          const el = document.querySelector('#geocoder-origin input');
-          if (el) el.value = resolvedOrigin.name;
+        } else if (fromParam) {
+          const message = `Could not find starting point "${fromParam}".`;
+          setRouteError(message);
+          toast(message, 'warning');
         }
       }
 
-      if (toParam) {
-        resolvedDest = await geocodeAddress(toParam);
+      if (toParam || toCoordsParam) {
+        const coords = parseCoordPair(toCoordsParam);
+        if (coords) resolvedDest = { coordinates: coords, name: toParam || 'Destination' };
+        else if (toParam) resolvedDest = await geocodeAddress(toParam);
         if (resolvedDest) {
+          destinationRef.current = resolvedDest;
           setDestination(resolvedDest);
           placePin('dest', resolvedDest.coordinates);
-          const el = document.querySelector('#geocoder-dest input');
-          if (el) el.value = resolvedDest.name;
+        } else if (toParam) {
+          const message = `Could not find destination "${toParam}".`;
+          setRouteError(message);
+          toast(message, 'warning');
         }
       }
 
-      // Check quick destination from Saved Places
-      const quickDestStr = sessionStorage.getItem('gr_quick_destination');
-      if (quickDestStr) {
-        try {
-          const qd = JSON.parse(quickDestStr);
-          sessionStorage.removeItem('gr_quick_destination');
-          if (qd && qd.coordinates) {
-            setDestination(qd);
-            placePin('dest', qd.coordinates);
-            setTimeout(() => {
-              const el = document.querySelector('#geocoder-dest input');
-              if (el) el.value = qd.name || '';
-            }, 300);
-            if (map.current) {
-              map.current.easeTo({ center: qd.coordinates, zoom: 14, duration: 900 });
-            }
-          }
-        } catch {}
+      if (quickDest) {
+        resolvedDest = quickDest;
+        destinationRef.current = quickDest;
+        setDestination(quickDest);
+        placePin('dest', quickDest.coordinates);
       }
 
       if (map.current) {
@@ -1837,28 +1876,77 @@ const RoutePlanner = ({ user }) => {
           bounds.extend(resolvedDest.coordinates);
           map.current.fitBounds(bounds, { padding: 80, duration: 1200 });
         } else if (resolvedDest) {
-          map.current.easeTo({ center: resolvedDest.coordinates, zoom: 13, duration: 900 });
+          map.current.easeTo({ center: resolvedDest.coordinates, zoom: 14, duration: 900 });
         } else if (resolvedOrigin) {
           map.current.easeTo({ center: resolvedOrigin.coordinates, zoom: 13, duration: 900 });
         }
       }
 
-      if (resolvedOrigin && resolvedDest) {
-        if (modeParam?.toLowerCase() === 'transit') {
-          setModes(['transit']);
-          setRoutes([]);
-          setSelectedRoute(null);
-          setActiveModeView('transit');
-          setPanel('routes');
-          setSearchCollapsed(true);
+      // Quick destination without an origin: try current location, otherwise
+      // leave a clear visible starting-point prompt with no route request.
+      if (quickDest && !resolvedOrigin) {
+        const showOriginPrompt = (message) => {
+          setOriginPrompt(true);
+          setRouteError('');
+          if (message) toast(message, 'warning');
+        };
+        if (!navigator.geolocation) {
+          showOriginPrompt('Destination set. Choose a starting point or use current location.');
           return;
         }
+        setOriginPrompt(true);
+        navigator.geolocation.getCurrentPosition(async (pos) => {
+          const coords = [pos.coords.longitude, pos.coords.latitude];
+          let name = 'Current Location';
+          try {
+            const rev = await reverseGeocode(coords[0], coords[1]);
+            if (rev) name = rev;
+          } catch { /* keep fallback name */ }
+          const place = { coordinates: coords, name };
+          originRef.current = place;
+          setOrigin(place);
+          placePin('origin', coords);
+          setOriginPrompt(false);
+          if (map.current) {
+            const bounds = new mapboxgl.LngLatBounds();
+            bounds.extend(coords);
+            bounds.extend(quickDest.coordinates);
+            map.current.fitBounds(bounds, { padding: 80, duration: 900 });
+          }
+          planRoute(quickDest);
+        }, () => {
+          showOriginPrompt('Could not get your location. Choose a starting point or use current location.');
+        }, { enableHighAccuracy: true, timeout: 8000 });
+        return;
+      }
+
+      if (resolvedDest) setOriginPrompt(!resolvedOrigin);
+
+      if (resolvedOrigin && resolvedDest) {
+        const mappedMode = normalizeRepeatMode(modeParam);
+        let reqModes;
+        let notice = '';
+        if (mappedMode === 'driving') {
+          reqModes = ['cycling'];
+          notice = "Driving routes aren't available here - showing cycling instead.";
+        } else if (mappedMode) {
+          reqModes = [mappedMode];
+        } else {
+          reqModes = ROUTABLE_MODES;
+        }
+
+        setModes(reqModes);
+        setActiveModeView(reqModes[0]);
+        setRouteError('');
+        setRouteNotice(notice);
+        if (notice) toast(notice, 'info');
         setLoading(true); setRoutes([]); setSelectedRoute(null);
+        setPanel('routes');
+        setSearchCollapsed(true);
         cancelAnim();
         if(travMarker.current){travMarker.current.remove();travMarker.current=null;}
 
         try {
-          const reqModes = modeParam ? [modeParam.toLowerCase()] : modes;
           const res = await axios.post('/api/route', {
             origin: { coordinates: resolvedOrigin.coordinates, name: resolvedOrigin.name },
             destination: { coordinates: resolvedDest.coordinates, name: resolvedDest.name },
@@ -1883,12 +1971,23 @@ const RoutePlanner = ({ user }) => {
             displayAllRoutes(data,first);
             fetchWeather(resolvedDest.coordinates[1],resolvedDest.coordinates[0]);
             fetchAqi(resolvedDest.coordinates[1],resolvedDest.coordinates[0]);
+            fetchElevation(first.geometry?.coordinates || []);
+          } else {
+            const message = 'No routes found. Try different locations.';
+            setRouteError(message);
+            toast(message, 'warning');
           }
         } catch (err) {
+          const message = err.response?.data?.error || 'Failed to plan route.';
           console.error("Failed to fetch route for query params:", err);
+          setRouteError(message);
+          toast(message, 'error');
         } finally {
           setLoading(false);
         }
+      } else if (resolvedDest && !resolvedOrigin) {
+        setOriginPrompt(true);
+        toast('Destination set. Choose a starting point or use current location.', 'warning');
       }
     };
 
@@ -2506,6 +2605,11 @@ const RoutePlanner = ({ user }) => {
     });
   },[mapStyle,nightMode,routes,selectedRoute,origin,destination,displayAllRoutes,placePin,traffic,applyTraffic,is3D,add3DBuildings,restoreAfterStyleLoad]);
 
+  /* Keep the window-level keyboard handler (registered once per dependency
+     change above) calling the latest callbacks instead of a stale closure. */
+  toggleTrafficRef.current = toggleTraffic;
+  toggleStyleRef.current = toggleStyle;
+
   /* ── Night mode toggle ── */
   const toggleNightMode = () => {
     if(!map.current||isStyleLoading.current) return;
@@ -2556,6 +2660,8 @@ const RoutePlanner = ({ user }) => {
       || destinationRef.current || destination;
     if(!originNow||!destinationNow) return;
     if(!modes.length) { toast('Select at least one transport mode.', 'warning'); return; }
+    setRouteError('');
+    setRouteNotice('');
     const routableModes = modes.filter((mode) => ROUTABLE_MODES.includes(mode));
     setShowModal(false); setRoutes([]); setSelectedRoute(null);
     setMapSelectDestMode(false);
@@ -2600,13 +2706,50 @@ const RoutePlanner = ({ user }) => {
         fetchWeather(destinationNow.coordinates[1],destinationNow.coordinates[0]);
         fetchAqi(destinationNow.coordinates[1],destinationNow.coordinates[0]);
         fetchElevation(first.geometry?.coordinates||[]);
-      } else { toast('No routes found. Try different locations.', 'warning'); }
+      } else {
+        const message = 'No routes found. Try different locations.';
+        setRouteError(message);
+        toast(message, 'warning');
+      }
     } catch(err){
-      toast(err.response?.data?.error || 'Failed to plan route.', 'error');
+      const message = err.response?.data?.error || 'Failed to plan route.';
+      setRouteError(message);
+      toast(message, 'error');
     } finally {
       setLoading(false);
     }
   };
+
+  const useCurrentLocationAsOrigin = useCallback(() => {
+    if (!navigator.geolocation) {
+      toast('Geolocation is not supported by your browser. Search for a starting point instead.', 'error');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const coords = [pos.coords.longitude, pos.coords.latitude];
+      let name = 'Current Location';
+      try {
+        const rev = await reverseGeocode(coords[0], coords[1]);
+        if (rev) name = rev;
+      } catch { /* keep fallback name */ }
+      const place = { coordinates: coords, name };
+      originRef.current = place;
+      setOrigin(place);
+      placePin('origin', coords);
+      setOriginPrompt(false);
+      const destNow = destinationRef.current || destination;
+      if (map.current && destNow?.coordinates) {
+        const bounds = new mapboxgl.LngLatBounds();
+        bounds.extend(coords);
+        bounds.extend(destNow.coordinates);
+        map.current.fitBounds(bounds, { padding: 80, duration: 900 });
+      }
+      planRoute(destNow || undefined);
+    }, () => {
+      setOriginPrompt(true);
+      toast('Could not get your location. Choose a starting point or use current location.', 'error');
+    }, { enableHighAccuracy: true, timeout: 8000 });
+  }, [destination, planRoute, reverseGeocode, placePin, toast]);
 
   const recalculateRoute = async (lng, lat) => {
     const now = Date.now();
@@ -2699,6 +2842,9 @@ const RoutePlanner = ({ user }) => {
       
       physicalTraveledKmRef.current = 0;
       lastGPSCoordRef.current = null;
+      physicalTravelAnchorRef.current = null;
+      physicalTravelAnchorAccuracyRef.current = 0;
+      arrivalRejectedRef.current = false;
       isTripVerifiedRef.current = false;
       
       spawnTraveller(coords[0] || origin.coordinates, meta.mapIcon, meta.color);
@@ -2714,7 +2860,6 @@ const RoutePlanner = ({ user }) => {
           const { latitude, longitude, heading } = pos.coords;
           const currentPos = [longitude, latitude];
           userLiveLocation.current = currentPos;
-          lastGPSCoordRef.current = currentPos;
 
           // Capture heading for the compass button (null when stationary or unsupported)
           if (heading != null && !Number.isNaN(heading)) {
@@ -2733,17 +2878,37 @@ const RoutePlanner = ({ user }) => {
             map.current.easeTo({ center: currentPos, zoom: 17, pitch: is3DRef.current ? 55 : 0, duration: 800, easing: easeInOutCubic });
           }
 
-          if (lastGPSCoordRef.current) {
+          // Measure from the previous physical travel anchor. The anchor only
+          // advances once net displacement exceeds the combined uncertainty of
+          // the anchor and current fixes (and at least 2m), so sub-threshold
+          // slow-walking fixes accumulate over time while stationary GPS jitter
+          // inside overlapping uncertainty circles (or repeated fixes at one
+          // point) never earns travel credit. Teleports > 1km per ping
+          // re-anchor without credit.
+          const reportedAccuracy = Number(pos.coords.accuracy);
+          const fixAccuracy = Number.isFinite(reportedAccuracy)
+            ? Math.max(0, reportedAccuracy)
+            : 0;
+          const prevAnchor = physicalTravelAnchorRef.current;
+          if (prevAnchor) {
             const stepKm = getOrthoDistance(
-              lastGPSCoordRef.current[1], lastGPSCoordRef.current[0],
+              prevAnchor[1], prevAnchor[0],
               latitude, longitude
             ) / 1000;
-            // Filter stationary jitter (< 2m) and impossible teleportation (> 1km per ping)
-            if (stepKm >= 0.002 && stepKm <= 1.0) {
+            const requiredKm = Math.max(2, physicalTravelAnchorAccuracyRef.current + fixAccuracy) / 1000;
+            if (stepKm >= requiredKm && stepKm <= 1.0) {
               physicalTraveledKmRef.current += stepKm;
+              physicalTravelAnchorRef.current = currentPos;
+              physicalTravelAnchorAccuracyRef.current = fixAccuracy;
+            } else if (stepKm > 1.0) {
+              physicalTravelAnchorRef.current = currentPos;
+              physicalTravelAnchorAccuracyRef.current = fixAccuracy;
             }
+          } else {
+            physicalTravelAnchorRef.current = currentPos;
+            physicalTravelAnchorAccuracyRef.current = fixAccuracy;
           }
-          lastGPSCoordRef.current = [longitude, latitude];
+          lastGPSCoordRef.current = currentPos;
           
           const dist = getOrthoDistance(
             latitude, longitude,
@@ -2761,9 +2926,11 @@ const RoutePlanner = ({ user }) => {
               handleTripCompletion(selectedRouteRef.current, true);
             } else {
               if (voiceOnRef.current) speak("Destination reached, but insufficient travel was detected.");
+              arrivalRejectedRef.current = true;
               setSaveMsg("Physical travel is required to earn carbon score and ranking.");
               setTimeout(() => setSaveMsg(''), 4500);
               stopNav();
+              arrivalRejectedRef.current = false;
             }
             return;
           }
@@ -2857,7 +3024,7 @@ const RoutePlanner = ({ user }) => {
     }
     setDistToDest(null);
 
-    if (!isTripVerifiedRef.current && physicalTraveledKmRef.current < 0.1) {
+    if (!isTripVerifiedRef.current && physicalTraveledKmRef.current < 0.1 && !arrivalRejectedRef.current) {
       setSaveMsg("Trip ended. Real physical travel to destination is required to earn points.");
       setTimeout(() => setSaveMsg(''), 4000);
     }
@@ -2877,36 +3044,94 @@ const RoutePlanner = ({ user }) => {
     }
   },[selectedRoute]);
 
-  /* ── Bookmark destination ── */
-  const bookmarkDestination = () => {
+  /* ── Bookmark destination ──
+     Persist through the Saved Places API (cross-device). localStorage is only
+     an offline cache/fallback; failures say clearly that the place is local. */
+  const bookmarkDestination = async () => {
     if(!destination) return;
+    const name = destination.name || 'Unnamed place';
+    const coordinates = destination.coordinates;
+    if (!Array.isArray(coordinates) || coordinates.length !== 2 || !coordinates.every(Number.isFinite)) {
+      setSaveMsg('Save failed');
+      setTimeout(() => setSaveMsg(''), 2500);
+      return;
+    }
+    const payload = {
+      name,
+      category: 'Custom',
+      address: name,
+      coordinates: { lat: coordinates[1], lng: coordinates[0] },
+      preferredMode: modes.includes('walking') ? 'walking'
+        : modes.includes('cycling') ? 'cycling'
+        : modes.includes('transit') ? 'transit' : 'cycling',
+    };
+    const readLocal = () => {
+      try {
+        const parsed = JSON.parse(localStorage.getItem('gr_saved_places') || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch { return []; }
+    };
+    const writeLocal = (list) => {
+      try { localStorage.setItem('gr_saved_places', JSON.stringify(list)); } catch { /* ignore */ }
+    };
+    const cacheServerPlace = (serverPlaces, place) => {
+      const localOnly = readLocal().filter((p) => String(p.id || '').startsWith('local_'));
+      const merged = [];
+      const seen = new Set();
+      [place, ...(serverPlaces || []), ...localOnly].forEach((p) => {
+        if (!p) return;
+        const semKey = `${String(p.name || '').trim().toLowerCase()}|${Number(p.coordinates?.lat).toFixed(5)}|${Number(p.coordinates?.lng).toFixed(5)}`;
+        if (seen.has(semKey)) return;
+        seen.add(semKey);
+        merged.push(p);
+      });
+      writeLocal(merged);
+    };
+    const samePlace = (p) =>
+      String(p.name || '').trim().toLowerCase() === name.trim().toLowerCase() &&
+      Math.abs(Number(p.coordinates?.lat) - coordinates[1]) < 1e-4 &&
+      Math.abs(Number(p.coordinates?.lng) - coordinates[0]) < 1e-4;
+
+    setSaveMsg('Saving…');
     try {
-      const places = JSON.parse(localStorage.getItem('gr_saved_places') || '[]');
-      const name = destination.name || 'Unnamed place';
-      
-      const exists = places.some(p => p.name === name);
-      if (exists) {
+      let serverList = null;
+      try {
+        const listRes = await axios.get('/api/saved-places');
+        if (Array.isArray(listRes.data)) serverList = listRes.data;
+      } catch (listErr) {
+        if (!listErr.response) throw listErr; // network/offline -> local fallback
+      }
+      if (serverList && serverList.some(samePlace)) {
+        cacheServerPlace(serverList, serverList.find(samePlace));
         setSaveMsg('Already saved!');
         setTimeout(() => setSaveMsg(''), 2500);
         return;
       }
-      
-      const newPlace = {
-        id: Math.random().toString(36).substring(2, 11),
-        name: name,
-        lng: destination.coordinates[0],
-        lat: destination.coordinates[1],
-        savedAt: new Date().toISOString()
-      };
-      
-      places.push(newPlace);
-      localStorage.setItem('gr_saved_places', JSON.stringify(places));
+      const res = await axios.post('/api/saved-places', payload);
+      const savedPlace = res.data?.place;
+      if (!savedPlace || !savedPlace._id) throw new Error('invalid_saved_place_response');
+      cacheServerPlace(serverList || [], savedPlace);
       setSaveMsg('Saved to Places!');
       setTimeout(() => setSaveMsg(''), 2500);
     } catch (err) {
-      console.error(err);
-      setSaveMsg('Save failed');
-      setTimeout(() => setSaveMsg(''), 2500);
+      console.warn('Saved places API unavailable; keeping a device-only copy:', err?.message);
+      try {
+        const cache = readLocal();
+        if (!cache.some(samePlace)) {
+          const localPlace = {
+            id: `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            ...payload,
+            savedAt: new Date().toISOString(),
+            localOnly: true,
+          };
+          writeLocal([localPlace, ...cache]);
+        }
+        setSaveMsg('Saved on this device only.');
+      } catch (localErr) {
+        console.error(localErr);
+        setSaveMsg('Save failed');
+      }
+      setTimeout(() => setSaveMsg(''), 3200);
     }
   };
 
@@ -4156,7 +4381,7 @@ const fetchAqi = async (lat, lon) => {
           </div>
 
           {/* Active Search Summary Pill vs Tab Content */}
-          {searchCollapsed && routes.length > 0 ? (
+          {searchCollapsed && (routes.length > 0 || origin || destination) ? (
             <div style={{ padding: '12px 16px 4px', flexShrink: 0 }}>
               <div style={{
                 display: 'flex',
@@ -4170,7 +4395,7 @@ const fetchAqi = async (lat, lon) => {
                   <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-muted)', letterSpacing: '0.02em' }}>
                     Route query
                   </div>
-                  <div style={{ fontFamily: "'Newsreader', Georgia, serif", fontSize: '0.98rem', fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
+                  <div className="rp-query-summary" style={{ fontFamily: "'Newsreader', Georgia, serif", fontSize: '0.98rem', fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
                     {origin?.name?.split(',')[0] || 'Start'} → {destination?.name?.split(',')[0] || 'Destination'}
                   </div>
                 </div>
@@ -4247,6 +4472,15 @@ const fetchAqi = async (lat, lon) => {
                           onUseCurrentLocation={handleGpsClick}
                         />
                       </div>
+
+                      {originPrompt && destination && !origin && (
+                        <div className="rp-origin-prompt" role="status">
+                          <span>Destination set. Choose a starting point to plan this route.</span>
+                          <button type="button" className="rp-origin-prompt-btn" onClick={useCurrentLocationAsOrigin}>
+                            Use current location
+                          </button>
+                        </div>
+                      )}
 
                       {/* Mode selector - multi-select, one required */}
                       <div className="rp-modes" role="group" aria-label="Travel modes">
@@ -4329,6 +4563,26 @@ const fetchAqi = async (lat, lon) => {
 
           {/* Scroll content */}
           <div className="rp-scroll">
+
+            {routeError && panel!=='directions' && (
+              <div className="rp-route-error" role="alert" style={{
+                margin: '10px 12px 0', padding: '10px 12px', borderRadius: 10,
+                background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.35)',
+                color: '#b91c1c', fontSize: '0.82rem', fontWeight: 600, lineHeight: 1.4,
+              }}>
+                {routeError}
+              </div>
+            )}
+
+            {routeNotice && panel!=='directions' && (
+              <div className="rp-route-notice" role="status" style={{
+                margin: '10px 12px 0', padding: '10px 12px', borderRadius: 10,
+                background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)',
+                color: '#92400e', fontSize: '0.82rem', fontWeight: 600, lineHeight: 1.4,
+              }}>
+                {routeNotice}
+              </div>
+            )}
 
             {/* Mode strip + full-width route options for the active mode */}
             {panel!=='directions'&&(routes.length>0||(panel==='routes'&&modes.includes('transit')))&&(()=>{

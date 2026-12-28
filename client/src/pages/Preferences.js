@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { getCachedData, setCachedData } from '../utils/cache';
 import './Preferences.css';
@@ -189,10 +190,10 @@ const SingleTree = ({ height = 50, delay = 0 }) => (
     className="pref-single-tree"
     style={{ animationDelay: `${delay}s`, flexShrink: 0 }}
   >
-    <rect x="17" y="45" width="6" height="20" rx="2" fill="#78350f" />
-    <path d="M20 5 L5 25 L35 25 Z" fill="#047857" />
-    <path d="M20 15 L8 35 L32 35 Z" fill="#059669" />
-    <path d="M20 25 L10 48 L30 48 Z" fill="#10b981" />
+    <rect x="17" y="45" width="6" height="20" rx="2" fill="var(--text-muted)" opacity="0.45" />
+    <path d="M20 5 L5 25 L35 25 Z" fill="var(--primary)" opacity="0.3" />
+    <path d="M20 15 L8 35 L32 35 Z" fill="var(--primary)" opacity="0.55" />
+    <path d="M20 25 L10 48 L30 48 Z" fill="var(--primary)" opacity="0.8" />
   </svg>
 );
 
@@ -204,10 +205,10 @@ const SeedlingTree = ({ height = 35 }) => (
     className="pref-single-tree"
     style={{ animationDelay: '0s', flexShrink: 0 }}
   >
-    <path d="M4 22h16" stroke="#78350f" strokeWidth="2" strokeLinecap="round" />
-    <path d="M12 22V12" stroke="#78350f" strokeWidth="2" strokeLinecap="round" />
-    <path d="M12 14c-1.5-1.5-3.5-.8-4 .8a3.5 3.5 0 0 0 4-.8Z" fill="#10b981" />
-    <path d="M12 12c1.5-1.5 3.5-.8 4 .8a3.5 3.5 0 0 1-4-.8Z" fill="#059669" />
+    <path d="M4 22h16" stroke="var(--text-muted)" strokeWidth="2" strokeLinecap="round" opacity="0.5" />
+    <path d="M12 22V12" stroke="var(--text-muted)" strokeWidth="2" strokeLinecap="round" opacity="0.5" />
+    <path d="M12 14c-1.5-1.5-3.5-.8-4 .8a3.5 3.5 0 0 0 4-.8Z" fill="var(--primary)" opacity="0.8" />
+    <path d="M12 12c1.5-1.5 3.5-.8 4 .8a3.5 3.5 0 0 1-4-.8Z" fill="var(--primary)" opacity="0.55" />
   </svg>
 );
 
@@ -220,7 +221,6 @@ const RangeSlider = ({
   max,
   step = 1,
   unit,
-  color = 'var(--primary)',
   onChange,
   formatLabel,
 }) => {
@@ -230,51 +230,52 @@ const RangeSlider = ({
     <div className="pref-slider-group">
       <div className="pref-slider-label-row">
         <span className="pref-slider-label">{label}</span>
-        <span className="pref-slider-value" style={{ color }}>
+        <span className="pref-slider-value">
           {value} {unit}
         </span>
       </div>
 
-      <div className="pref-slider-container">
-        <input
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          onChange={(e) => onChange(Number(e.target.value))}
-          className="pref-slider-input"
-          style={{
-            background: `linear-gradient(to right, ${color} 0%, ${color} ${percentage}%, var(--border-color) ${percentage}%, var(--border-color) 100%)`,
-          }}
-          aria-valuemin={min}
-          aria-valuemax={max}
-          aria-valuenow={value}
-          aria-label={label}
-        />
-      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="pref-slider-input"
+        style={{
+          '--fill': `${percentage}%`,
+        }}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
+        aria-label={label}
+      />
 
       <div className="pref-slider-info-row">
         <span>{min} {unit}</span>
-        {formatLabel && (
-          <span className="pref-slider-badge-info">
-            {formatLabel(value)}
-          </span>
-        )}
+        {formatLabel && <span className="pref-slider-note">{formatLabel(value)}</span>}
         <span>{max} {unit}</span>
       </div>
     </div>
   );
 };
 
+const CheckMark = ({ size = 12 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="20 6 9 17 4 12" />
+  </svg>
+);
+
 const RadioGroup = ({ options, value, onChange, name }) => (
-  <div className="pref-radio-stack">
+  <div className="pref-choice-list">
     {options.map((option) => {
       const isSelected = value === option.value;
       return (
         <label
           key={option.value}
-          className={`pref-radio-card ${isSelected ? 'active' : ''}`}
+          className={`pref-choice ${isSelected ? 'selected' : ''}`}
         >
           <input
             type="radio"
@@ -282,33 +283,16 @@ const RadioGroup = ({ options, value, onChange, name }) => (
             value={option.value}
             checked={isSelected}
             onChange={(e) => onChange(e.target.value)}
-            style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }}
+            className="pref-choice-input"
             aria-label={option.label}
           />
-          <div className="pref-radio-icon">
-            <SvgIcon name={option.iconName} size={20} color={isSelected ? 'var(--text-inverse)' : 'currentColor'} />
-          </div>
-          <div className="pref-radio-content">
-            <div className="pref-radio-title">{option.label}</div>
-            <div className="pref-radio-desc">{option.description}</div>
-          </div>
-          {isSelected && (
-            <div style={{
-              background: 'var(--primary)',
-              color: 'white',
-              width: '20px',
-              height: '20px',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '0.7rem',
-              fontWeight: '800',
-              flexShrink: 0
-            }}>
-              ✓
-            </div>
-          )}
+          <span className="pref-choice-copy">
+            <span className="pref-choice-title">{option.label}</span>
+            <span className="pref-choice-desc">{option.description}</span>
+          </span>
+          <span className="pref-choice-mark" aria-hidden="true">
+            {isSelected && <CheckMark />}
+          </span>
         </label>
       );
     })}
@@ -320,97 +304,43 @@ const TransportModeCard = ({ mode, isSelected, onToggle, isOnlySelected }) => (
     onClick={onToggle}
     aria-pressed={isSelected}
     title={isOnlySelected ? 'At least one transport mode must be selected' : undefined}
-    className="pref-mode-button"
+    className={`pref-mode ${isSelected ? 'selected' : ''}`}
     disabled={isOnlySelected && isSelected}
-    style={{
-      borderColor: isSelected ? mode.color : 'var(--border-color)',
-      background: isSelected ? `${mode.color}08` : 'var(--bg-secondary)',
-    }}
   >
-    <div className="pref-mode-icon-box" style={{
-      background: isSelected ? `${mode.color}18` : 'var(--hover-bg)',
-      color: mode.color
-    }}>
-      <SvgIcon name={mode.iconName} size={22} color={mode.color} />
-    </div>
-    <div className="pref-mode-name">{mode.label}</div>
-    <div className="pref-mode-desc">{mode.description}</div>
-
-    {isSelected && (
-      <div className="pref-select-badge" style={{ background: mode.color }}>
-        ✓
-      </div>
-    )}
+    <span className="pref-mode-icon">
+      <SvgIcon name={mode.iconName} size={19} />
+    </span>
+    <span className="pref-mode-copy">
+      <span className="pref-mode-name">{mode.label}</span>
+      <span className="pref-mode-desc">{mode.description}</span>
+    </span>
+    <span className="pref-mode-mark" aria-hidden="true">
+      {isSelected && <CheckMark size={11} />}
+    </span>
   </button>
 );
 
-const SectionCard = ({ icon, title, subtitle, spanFull = false, children }) => (
-  <div className={`pref-card ${spanFull ? 'pref-span-full' : ''}`}>
-    <div className="pref-card-header">
-      <div className="pref-icon-wrap">
-        <SvgIcon name={icon} size={22} />
-      </div>
-      <div className="pref-header-text">
-        <h3>{title}</h3>
-        {subtitle && <p>{subtitle}</p>}
-      </div>
+const Section = ({ title, subtitle, children }) => (
+  <section className="pref-section">
+    <div className="pref-section-intro">
+      <h2>{title}</h2>
+      {subtitle && <p>{subtitle}</p>}
     </div>
-    <div className="pref-card-body">
+    <div className="pref-section-body">
       {children}
     </div>
-  </div>
+  </section>
 );
 
 const Toast = ({ message, type, onClose }) => {
   if (!message) return null;
 
-  const config = {
-    success: { bg: 'var(--green-50)', color: 'var(--primary)', border: 'var(--green-200)' },
-    error: { bg: '#fef2f2', color: '#dc2626', border: '#fca5a5' }
-  };
-
-  const style = config[type] || config.success;
-
   return (
-    <div
-      role="alert"
-      style={{
-        backgroundColor: style.bg,
-        color: style.color,
-        border: `1.5px solid ${style.border}`,
-        padding: '0.85rem 1.25rem',
-        borderRadius: 'var(--r-lg)',
-        marginBottom: '1.5rem',
-        fontWeight: '600',
-        fontSize: '0.9rem',
-        boxShadow: 'var(--shadow-sm)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'between',
-        width: '100%',
-        animation: 'stSlideUp var(--dur-normal) var(--ease-smooth)'
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flex: 1 }}>
-        <SvgIcon name={type === 'success' ? 'eco' : 'warning'} size={18} />
-        <span>{message}</span>
-      </div>
+    <div role="alert" className={`pref-toast ${type === 'error' ? 'error' : ''}`}>
+      <span className="pref-toast-text">{message}</span>
       {onClose && (
-        <button
-          onClick={onClose}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: 'inherit',
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: 0.7
-          }}
-        >
-          <SvgIcon name="close" size={16} />
+        <button onClick={onClose} className="pref-toast-close" aria-label="Dismiss message">
+          <SvgIcon name="close" size={14} />
         </button>
       )}
     </div>
@@ -424,26 +354,18 @@ const Toast = ({ message, type, onClose }) => {
 const TRANSPORT_MODES = [
   { id: 'Walking',        label: 'Walking',        description: 'Zero emissions, keep active', color: '#10b981', iconName: 'walking' },
   { id: 'Cycling',        label: 'Cycling',        description: 'Speedy & zero footprint',     color: '#3b82f6', iconName: 'cycling' },
-  { id: 'Public Transit', label: 'Public Transit', description: 'Shared & city-efficient',     color: '#8b5cf6', iconName: 'transit' },
-  { id: 'Mixed Routes',   label: 'Mixed Routes',   description: 'Combine multiple modes',      color: '#f59e0b', iconName: 'mixed' }
+  { id: 'Mixed Routes',   label: 'Mixed Routes', description: 'Compare the enabled route modes', color: '#f59e0b', iconName: 'mixed' }
 ];
 
 const PRIORITY_OPTIONS = [
   { value: 'Eco First',   label: 'Eco First',   description: 'Prioritize lowest emissions', iconName: 'eco' },
   { value: 'Balanced',    label: 'Balanced',    description: 'Optimal balance of time & CO₂', iconName: 'balanced' },
-  { value: 'Speed First', label: 'Speed First', description: 'Fastest transit with green check', iconName: 'speed' }
-];
-
-const WEATHER_OPTIONS = [
-  { value: 'Low',      label: 'Ignore weather',   description: 'I will travel in rain or shine', iconName: 'weatherLow' },
-  { value: 'Moderate', label: 'Moderate sensitivity', description: 'Prefer shelter in bad weather', iconName: 'weatherModerate' },
-  { value: 'High',     label: 'High sensitivity',     description: 'Strictly dry/safe routes only', iconName: 'weatherHigh' }
+  { value: 'Speed First', label: 'Speed First', description: 'Prioritize the fastest available route', iconName: 'speed' }
 ];
 
 const DEFAULT_PREFERENCES = {
-  transportModes: ['Walking', 'Cycling', 'Public Transit', 'Mixed Routes'],
+  transportModes: ['Walking', 'Cycling', 'Mixed Routes'],
   sustainabilityPriority: 'Eco First',
-  weatherSensitivity: 'Moderate',
   maxWalkingDistance: 3,
   maxCyclingDistance: 15,
   monthlyGoal: 60,
@@ -451,13 +373,31 @@ const DEFAULT_PREFERENCES = {
   workAddress: ''
 };
 
+const normalizePreferences = (data = {}) => {
+  const merged = { ...DEFAULT_PREFERENCES, ...data };
+  const allowedModes = new Set(TRANSPORT_MODES.map(({ id }) => id));
+  const transportModes = Array.isArray(merged.transportModes)
+    ? [...new Set(merged.transportModes.filter((mode) => allowedModes.has(mode)))]
+    : [];
+  return {
+    ...merged,
+    transportModes: transportModes.length ? transportModes : [...DEFAULT_PREFERENCES.transportModes],
+  };
+};
+
 // ─── Main Component ────────────────────────────────────────────────────────────
 
 const Preferences = ({ user }) => {
-  const cachedPrefs = getCachedData('user_preferences', DEFAULT_PREFERENCES);
-  const [preferences, setPreferences] = useState(cachedPrefs);
-  const [originalPreferences, setOriginalPreferences] = useState(cachedPrefs);
-  const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
+  const userId = String(user?._id || user?.id || 'current');
+  const cacheKey = `user_preferences_${userId}`;
+  // Keep the cache snapshot stable for this account. Reading a fresh object
+  // on every render made the fetch effect depend on a changing reference;
+  // after each successful fetch it refetched forever and stayed on skeleton.
+  const cachedPrefs = useMemo(() => getCachedData(cacheKey, DEFAULT_PREFERENCES), [cacheKey]);
+  const [preferences, setPreferences] = useState(() => normalizePreferences(cachedPrefs));
+  const [originalPreferences, setOriginalPreferences] = useState(() => normalizePreferences(cachedPrefs));
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState({ message: '', type: 'success' });
 
@@ -491,25 +431,30 @@ const Preferences = ({ user }) => {
   // ── Fetch Preferences ────────────────────────────────────────────────────────
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
     const fetchPreferences = async () => {
       try {
         const { data } = await axios.get('/api/preferences');
-        const merged = { ...DEFAULT_PREFERENCES, ...data };
+        if (cancelled) return;
+        const merged = normalizePreferences(data);
         setPreferences(merged);
         setOriginalPreferences(merged);
-        setCachedData('user_preferences', merged);
+        setCachedData(cacheKey, merged);
       } catch (error) {
         console.error('Failed to fetch preferences:', error);
-        if (!cachedPrefs) {
-          showToast('Unable to load preferences. Using defaults.', 'error');
-          setOriginalPreferences(DEFAULT_PREFERENCES);
+        if (!cancelled) {
+          showToast('Unable to refresh preferences. Showing saved settings.', 'error');
+          setPreferences(cachedPrefs);
+          setOriginalPreferences(cachedPrefs);
         }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     fetchPreferences();
-  }, [showToast]);
+    return () => { cancelled = true; };
+  }, [cacheKey, cachedPrefs, showToast]);
 
   // ── State Updates ────────────────────────────────────────────────────────────
 
@@ -537,8 +482,11 @@ const Preferences = ({ user }) => {
 
     setSaving(true);
     try {
-      await axios.post('/api/preferences', preferences);
-      setOriginalPreferences(preferences);
+      const { data } = await axios.post('/api/preferences', preferences);
+      const merged = normalizePreferences(data);
+      setPreferences(merged);
+      setOriginalPreferences(merged);
+      setCachedData(cacheKey, merged);
       showToast('Preferences saved successfully!', 'success');
     } catch (error) {
       console.error('Save failed:', error);
@@ -559,100 +507,48 @@ const Preferences = ({ user }) => {
 
   const treeCount = Math.floor(preferences.monthlyGoal / 20);
 
-  // ── Loading Spinner ──
-
   if (loading) {
     return (
-      <div style={{
-        padding: '8rem 2rem',
-        textAlign: 'center',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: '1.5rem'
-      }}>
-        <div className="spinner" style={{ width: '48px', height: '48px' }} />
-        <p style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-          Loading your preferences...
-        </p>
+      <div className="pref-page">
+        <div className="pref-shell" aria-busy="true" aria-label="Loading preferences">
+          <div className="pref-skeleton">
+            <span className="pref-sk pref-sk-title" />
+            <span className="pref-sk pref-sk-sub" />
+            <span className="pref-sk pref-sk-row" />
+            <span className="pref-sk pref-sk-row" />
+            <span className="pref-sk pref-sk-row" />
+          </div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={{ paddingBottom: '130px', paddingTop: '1rem' }}>
-
-
-      {/* ── Glassmorphic Header ── */}
-      <div style={{
-        position: 'relative',
-        background: 'linear-gradient(135deg, var(--bg-secondary, #ffffff) 0%, rgba(16,185,129,0.06) 100%)',
-        backdropFilter: 'blur(20px)',
-        WebkitBackdropFilter: 'blur(20px)',
-        border: '1.5px solid var(--border-color, rgba(16,185,129,0.2))',
-        borderRadius: 24,
-        padding: '22px 28px',
-        marginBottom: '1.75rem',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '16px',
-        boxShadow: '0 12px 32px rgba(15,23,42,0.04)',
-        overflow: 'hidden',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', position: 'relative', zIndex: 1 }}>
-          <div style={{
-            width: 48, height: 48, borderRadius: 16,
-            background: 'linear-gradient(135deg, rgba(16,185,129,0.18), rgba(16,185,129,0.05))',
-            border: '1.5px solid rgba(16,185,129,0.3)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            color: 'var(--primary, #10b981)', flexShrink: 0,
-            boxShadow: '0 4px 14px rgba(16,185,129,0.15)'
-          }}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
-            </svg>
-          </div>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 900, fontFamily: "'Outfit', sans-serif", letterSpacing: '-0.03em', color: 'var(--text-primary, #0f172a)' }}>
-              Preferences
-            </h2>
-            <p style={{ margin: '4px 0 0', fontSize: '0.9rem', color: 'var(--text-secondary, #64748b)', fontWeight: 500 }}>
-              Customize travel options, route priority rules, goals, and locations
+    <div className="pref-page">
+      <div className="pref-shell">
+        <header className="pref-head">
+          <div className="pref-head-copy">
+            <h1>How you move</h1>
+            <p className="pref-sub">
+              These choices steer the routes GreenRoute suggests - the modes it offers,
+              the ground it keeps you on, and the carbon it helps you avoid.
             </p>
           </div>
-        </div>
 
-        {/* Quick summary status pills */}
-        <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div style={{ background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.2)', padding: '6px 12px', borderRadius: 12, fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary, #059669)' }}>
-            Priority: {preferences.sustainabilityPriority}
-          </div>
-          <div style={{ background: 'rgba(14,165,233,0.08)', border: '1px solid rgba(14,165,233,0.2)', padding: '6px 12px', borderRadius: 12, fontSize: '0.8rem', fontWeight: 700, color: '#0ea5e9' }}>
-            Modes: {preferences.transportModes.length} Active
-          </div>
-          <div style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', padding: '6px 12px', borderRadius: 12, fontSize: '0.8rem', fontWeight: 700, color: '#d97706' }}>
-            Goal: {preferences.monthlyGoal} kg CO₂
-          </div>
-        </div>
-      </div>
+          <p className="pref-head-summary">
+            <span>{preferences.sustainabilityPriority}</span>
+            <span>{preferences.transportModes.length} modes active</span>
+            <span>{preferences.monthlyGoal} kg CO₂ / month</span>
+          </p>
+        </header>
 
-      {/* Main Grid Dashboard */}
-      <div className="pref-dashboard-grid">
-        
-        {/* Toast Notification Container */}
         {toast.message && (
-          <div style={{ gridColumn: 'span 2' }}>
-            <Toast message={toast.message} type={toast.type} onClose={handleCloseToast} />
-          </div>
+          <Toast message={toast.message} type={toast.type} onClose={handleCloseToast} />
         )}
 
-        {/* Transport Modes Card */}
-        <SectionCard
-          icon="transport"
-          title="Transport Options"
-          subtitle="Select your preferred ways to commute. GreenRoute plans paths based on these choices."
+        <Section
+          title="Transport options"
+          subtitle="Pick the ways you are willing to travel. At least one mode stays active."
         >
           <div className="pref-modes-grid">
             {TRANSPORT_MODES.map(mode => {
@@ -669,281 +565,127 @@ const Preferences = ({ user }) => {
               );
             })}
           </div>
-        </SectionCard>
+        </Section>
 
-        {/* Route Priorities Card */}
-        <SectionCard
-          icon="priority"
-          title="Route Priorities"
-          subtitle="Configure default planning factors to optimize travel pathways."
+        <Section
+          title="Route priorities"
+          subtitle="Choose whether route results should favor lower emissions or shorter travel time."
         >
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem' }}>
-            <div>
-              <h4 style={{ margin: '0 0 0.85rem 0', fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
-                Sustainability Focus
-              </h4>
-              <RadioGroup
-                name="priority"
-                options={PRIORITY_OPTIONS}
-                value={preferences.sustainabilityPriority}
-                onChange={(val) => updatePreference('sustainabilityPriority', val)}
-              />
-            </div>
-
-            <div>
-              <h4 style={{ margin: '0 0 0.85rem 0', fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)' }}>
-                Weather Influence
-              </h4>
-              <RadioGroup
-                name="weather"
-                options={WEATHER_OPTIONS}
-                value={preferences.weatherSensitivity}
-                onChange={(val) => updatePreference('weatherSensitivity', val)}
-              />
-            </div>
+          <div className="pref-field">
+            <h3 className="pref-field-title">Sustainability focus</h3>
+            <RadioGroup
+              name="priority"
+              options={PRIORITY_OPTIONS}
+              value={preferences.sustainabilityPriority}
+              onChange={(val) => updatePreference('sustainabilityPriority', val)}
+            />
           </div>
-        </SectionCard>
+        </Section>
 
-        {/* Distance Comfort Limits Card */}
-        <SectionCard
-          icon="distance"
-          title="Comfort Limits"
-          subtitle="Determine your comfort thresholds. Routes exceeding these lengths will prefer alternatives."
+        <Section
+          title="Comfort limits"
+          subtitle="Walking and cycling routes beyond these limits are hidden from results."
         >
-          <div className="pref-sliders-grid">
+          <div className="pref-two-col">
             <RangeSlider
-              label="Max Walking Distance"
+              label="Maximum walking distance"
               value={preferences.maxWalkingDistance}
               min={1}
               max={20}
               unit="km"
-              color="var(--primary)"
               onChange={(val) => updatePreference('maxWalkingDistance', val)}
-              formatLabel={(val) => `~${Math.round(val * 12)} min walking duration`}
+              formatLabel={(val) => `about ${Math.round(val * 12)} min on foot`}
             />
 
             <RangeSlider
-              label="Max Cycling Distance"
+              label="Maximum cycling distance"
               value={preferences.maxCyclingDistance}
               min={1}
               max={50}
               unit="km"
-              color="#3b82f6"
               onChange={(val) => updatePreference('maxCyclingDistance', val)}
-              formatLabel={(val) => `~${Math.round(val * 3)} min cycling duration`}
+              formatLabel={(val) => `about ${Math.round(val * 3)} min riding`}
             />
           </div>
-        </SectionCard>
+        </Section>
 
-        {/* Saved Locations Addresses Card */}
-        <SectionCard
-          icon="location"
-          title="Saved Addresses"
-          subtitle="Store home and work destinations to enable quick single-click route planning."
+        <Section
+          title="Home and work shortcuts"
+          subtitle="Save map-based shortcuts from the Route Planner so locations include accurate coordinates."
         >
-          <div className="pref-address-grid">
-            <div className="form-group">
-              <label style={{ fontWeight: 700, fontSize: '0.82rem', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
-                Home Location
-              </label>
-              <div className="pref-input-wrapper">
-                <span className="pref-input-icon">
-                  <SvgIcon name="home" size={16} />
-                </span>
-                <input
-                  type="text"
-                  placeholder="    Enter home address..."
-                  value={preferences.homeAddress}
-                  onChange={(e) => updatePreference('homeAddress', e.target.value)}
-                />
-                {preferences.homeAddress && (
-                  <button className="pref-clear-btn" onClick={() => updatePreference('homeAddress', '')} title="Clear address">
-                    ✕
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label style={{ fontWeight: 700, fontSize: '0.82rem', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
-                Work Location
-              </label>
-              <div className="pref-input-wrapper">
-                <span className="pref-input-icon">
-                  <SvgIcon name="work" size={16} />
-                </span>
-                <input
-                  type="text"
-                  placeholder="     Enter office address..."
-                  value={preferences.workAddress}
-                  onChange={(e) => updatePreference('workAddress', e.target.value)}
-                />
-                {preferences.workAddress && (
-                  <button className="pref-clear-btn" onClick={() => updatePreference('workAddress', '')} title="Clear address">
-                    ✕
-                  </button>
-                )}
-              </div>
-            </div>
+          <div className="pref-field">
+            <p className="pref-home-work-note">Search for a place in the planner, then choose Set Home or Set Work. The saved shortcuts sync to your account and appear in future searches.</p>
+            <button type="button" className="pref-btn-primary" onClick={() => navigate('/')}>Open Route Planner</button>
           </div>
-        </SectionCard>
+        </Section>
 
-        {/* Sustainability Goals Card (Full Width) */}
-        <SectionCard
-          icon="goal"
-          title="Eco Target & Impact"
-          subtitle="Define monthly CO₂ reduction goals and track your collective environmental impact in real-time."
-          spanFull
+        <Section
+          title="Monthly target"
+          subtitle="A carbon goal you can keep. The forest is the rough equivalent."
         >
-          <div className="pref-goal-card-content">
-            {/* Slider Control */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div className="pref-goal-grid">
+            <div className="pref-goal-control">
               <RangeSlider
-                label="Monthly CO₂ Reduction Target"
+                label="Monthly CO₂ reduction target"
                 value={preferences.monthlyGoal}
                 min={10}
                 max={200}
                 step={10}
                 unit="kg"
-                color="var(--primary)"
                 onChange={(val) => updatePreference('monthlyGoal', val)}
               />
-              
-              <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: '1.5' }}>
-                Setting a target of <strong style={{ color: 'var(--primary)' }}>{preferences.monthlyGoal} kg CO₂</strong> helps combat global emissions. GreenRoute evaluates every route to maximize your savings.
-              </div>
+              <p className="pref-goal-note">
+                Track your saved carbon savings against this monthly target.
+              </p>
             </div>
 
-            {/* Tree forest visualization panel */}
-            <div className="pref-tree-forest-panel">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.8 }}>
-                  Forest Equivalency Visualizer
-                </span>
-                <span style={{ fontSize: '0.8rem', background: 'rgba(255,255,255,0.12)', padding: '0.2rem 0.6rem', borderRadius: 'var(--r-full)', fontWeight: 600 }}>
-                  {treeCount} tree{treeCount !== 1 ? 's' : ''} / month
+            <div className="pref-forest">
+              <div className="pref-forest-head">
+                <span className="pref-forest-title">Forest equivalent</span>
+                <span className="pref-forest-count">
+                  {treeCount > 0 ? `${treeCount} tree-years equivalent` : 'Under 1 tree-year equivalent'}
                 </span>
               </div>
 
-              {/* Dynamic Tree Row */}
-              <div className="pref-tree-row">
+              <div className="pref-tree-row" aria-hidden="true">
                 {treeCount > 0 ? (
                   Array.from({ length: treeCount }).map((_, idx) => (
-                    <SingleTree key={idx} height={idx % 2 === 0 ? 55 : 45} delay={idx * 0.08} />
+                    <SingleTree key={idx} height={idx % 2 === 0 ? 44 : 36} delay={Math.min(idx * 0.04, 0.3)} />
                   ))
                 ) : (
-                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.4rem' }}>
-                    <SeedlingTree height={30} />
-                    <span style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.7)', fontWeight: 500, marginBottom: '2px' }}>
-                      Seedling state (Increase target to grow trees!)
-                    </span>
-                  </div>
+                  <SeedlingTree height={34} />
                 )}
               </div>
 
-              <div className="pref-tree-stats">
-                Target matches planting <span>{treeCount || 'a seedling'}</span> tree{treeCount !== 1 ? 's' : ''} monthly
-              </div>
+              <p className="pref-forest-note">
+                One mature tree absorbs roughly 20 kg of CO₂ a year.
+              </p>
             </div>
           </div>
-        </SectionCard>
-
-
-
+        </Section>
       </div>
 
-      {/* Floating Save changes notification bar */}
       {hasChanges && (
-        <div style={{
-          position: 'fixed',
-          bottom: '2rem',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          background: 'var(--bg-glass)',
-          backdropFilter: 'blur(16px)',
-          WebkitBackdropFilter: 'blur(16px)',
-          border: '2px solid var(--primary)',
-          borderRadius: 'var(--r-full)',
-          padding: '0.65rem 1.5rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '1.5rem',
-          boxShadow: 'var(--shadow-lg), 0 8px 32px rgba(16, 185, 129, 0.18)',
-          zIndex: 1000,
-          animation: 'pref-savebar-in var(--dur-normal) var(--ease-out-expo) forwards',
-          maxWidth: 'calc(100vw - 3rem)',
-          width: 'max-content'
-        }}>
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.65rem',
-            fontSize: '0.88rem',
-            fontWeight: '700',
-            color: 'var(--text-primary)'
-          }}>
-            <div style={{
-              width: '9px',
-              height: '9px',
-              borderRadius: '50%',
-              background: 'var(--primary)',
-              boxShadow: '0 0 8px var(--primary)',
-              animation: 'pref-pulse 2s infinite'
-            }} />
-            Unsaved Changes
-          </div>
-
-          <div style={{ display: 'flex', gap: '0.65rem' }}>
+        <div className="pref-savebar" role="region" aria-label="Unsaved preferences">
+          <span className="pref-savebar-text">Unsaved changes</span>
+          <div className="pref-savebar-actions">
             <button
               onClick={handleCancel}
-              className="btn btn-secondary"
+              className="pref-btn-secondary"
               disabled={saving}
-              style={{
-                padding: '0.5rem 1.15rem',
-                fontSize: '0.85rem',
-                borderRadius: 'var(--r-full)',
-                height: 'auto'
-              }}
             >
-              Cancel
+              Discard
             </button>
             <button
               onClick={handleSave}
-              className="btn btn-primary"
+              className="pref-btn-primary"
               disabled={saving}
-              style={{
-                padding: '0.5rem 1.4rem',
-                fontSize: '0.85rem',
-                borderRadius: 'var(--r-full)',
-                background: 'linear-gradient(135deg, var(--green-600) 0%, var(--green-500) 100%)',
-                height: 'auto'
-              }}
             >
-              {saving ? (
-                <>
-                  <div className="spinner" style={{ width: '12px', height: '12px', borderWidth: '2px', marginRight: '0.4rem' }} />
-                  Saving...
-                </>
-              ) : (
-                'Save Changes'
-              )}
+              {saving ? 'Saving…' : 'Save changes'}
             </button>
           </div>
         </div>
       )}
-
-      {/* Local keyframe animations style block */}
-      <style>{`
-        @keyframes pref-savebar-in {
-          from { opacity: 0; transform: translateX(-50%) translateY(20px); }
-          to { opacity: 1; transform: translateX(-50%) translateY(0); }
-        }
-        @keyframes pref-pulse {
-          0%, 100% { transform: scale(1); opacity: 1; }
-          50% { transform: scale(1.2); opacity: 0.5; }
-        }
-      `}</style>
-
     </div>
   );
 };

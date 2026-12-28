@@ -77,6 +77,11 @@ const paths = {
       <polyline points="15 18 9 12 15 6" />
     </svg>
   ),
+  close: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
+    </svg>
+  ),
   stop: (
     <svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
   ),
@@ -106,11 +111,11 @@ export function TerraIcon({ name, size = 18, style }) {
   return <span style={{ display: 'inline-flex', ...style }}>{React.cloneElement(paths[name] || paths.leaf, { width: size, height: size })}</span>;
 }
 
-/** Colored mode badge used across TERRA */
+/** Colored mode badge used across ROAM */
 export function ModeGlyph({ mode, big }) {
   const meta = MODE_META[mode] || MODE_META.cycling;
   return (
-    <span className={`mglyph ${big ? 'big' : ''}`} style={{ background: `${meta.color}22`, color: meta.color }}>
+    <span className={`mglyph ${big ? 'big' : ''}`} style={{ color: meta.color }}>
       {paths[meta.glyph]}
     </span>
   );
@@ -119,8 +124,15 @@ export function ModeGlyph({ mode, big }) {
 export function ModePill({ mode, active, onClick }) {
   const meta = MODE_META[mode] || MODE_META.cycling;
   return (
-    <button type="button" className={`mode-pill ${active ? 'active' : ''}`} onClick={() => onClick && onClick(mode)}>
-      <span style={{ color: meta.color }}>{paths[meta.glyph]}</span>
+    <button
+      type="button"
+      className={`mode-pill ${active ? 'active' : ''}`}
+      onClick={() => onClick && onClick(mode)}
+      aria-pressed={active}
+    >
+      <span className="mode-pill-glyph" style={{ color: active ? 'currentColor' : meta.color }}>
+        {paths[meta.glyph]}
+      </span>
       {meta.label}
     </button>
   );

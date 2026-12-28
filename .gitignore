@@ -1,37 +1,58 @@
-
-/node_modules
+# Dependencies
+node_modules/
 /.pnp
 .pnp.js
 
-# testing
-/coverage
+# Build output
+/build/
+client/build/
+server/build/
+dist/
+coverage/
 
-# production
-/build
+# Environment files - never commit real secrets; example templates are safe
+.env
+.env.*
+!.env.example
+!.env.*.example
 
-# misc
-.DS_Store
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-
+# Logs
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-
-
-.env
-.vercel
-.env*.local
-.agents/
-.impeccable/
-
-# Server logs — never commit logs to the repository (audit §4.7)
-*.log
 server/logs/
 
+# Runtime uploads / local data
+server/uploads/
 
-package-lock.json
+# Internal audit documents and test harnesses (never publish)
+/audit/
+/tests/
 
-./vercel
+# Local AI tooling / scratch checkouts and configs (never publish)
+.claude/
+.agents/
+.impeccable/
+.opencode/
+opencode-quota/
+opencode.json
+opencode.jsonc
+skills-lock.json
+
+# Tooling and test artifacts
+.playwright-mcp/
+.vercel/
+.cache/
+*.tsbuildinfo
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+
+
+.opencode-quota/

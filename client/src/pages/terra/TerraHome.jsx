@@ -4,13 +4,14 @@ import { TerraIcon, ModeGlyph, ModePill } from './Icons';
 import { fmtDist, fmtDuration, weekdayShort, co2SavedKg, MODE_META } from './geo';
 import { MODES } from './constants';
 import { TerraGoals, TerraRecap } from './TerraStats';
+import { absoluteUrl } from './terraCanvas';
 
 /* ────────────────────────────────────────────────────────────
-   TERRA home — hero + "Recent journeys" gallery.
+   ROAM home - hero + "Recent journeys" gallery.
    Each journey is a big story card: the artwork is drawn on a
    canvas using the SAME background language as the story card
-   (map style dark/normal or photo — solid colour was removed
-   from TERRA entirely), so what you set in the story editor is
+   (map style dark/normal or photo - solid colour was removed
+   from ROAM entirely), so what you set in the story editor is
    what you see here.
    ──────────────────────────────────────────────────────────── */
 export default function TerraHome({ goRecord, goDetail, goEdit }) {
@@ -46,19 +47,22 @@ export default function TerraHome({ goRecord, goDetail, goEdit }) {
   return (
     <div className="terra-page">
       <section className="terra-hero">
-        <div className="terra-hero-glow" aria-hidden="true" />
         <div className="terra-hero-copy">
-          <h1>Turn your ride into a story.</h1>
-          <p>Record real GPS, then make a shareable 9:16 card — your route drawn over the actual map, in black or standard colours, or over your own photo.</p>
+          <h1>Your roads, remembered.</h1>
+          <p>Record a ride or a walk/run. ROAM traces the real route, then sets it on a map or your own photograph as a 9:16 story card.</p>
           <div className="terra-hero-actions">
             <button className="terra-btn primary big" onClick={() => goRecord(mode)}>
-              <TerraIcon name="crosshair" size={18} /> Start Activity
+              <TerraIcon name="crosshair" size={19} /> Start journey
             </button>
-            <div className="mode-picker" style={{ margin: 0 }}>
-              {MODES.map((m) => <ModePill key={m.id} mode={m.id} active={mode === m.id} onClick={setMode} />)}
+            <div className="mode-select">
+              <span className="mode-select-label">Activity</span>
+              <div className="mode-picker" role="group" aria-label="Choose activity type">
+                {MODES.map((m) => <ModePill key={m.id} mode={m.id} active={mode === m.id} onClick={setMode} />)}
+              </div>
             </div>
           </div>
         </div>
+        <HeroPreview activity={list[0]} />
         <div className="terra-hero-stats">
           <div><b>{list.length}</b><span>Journeys</span></div>
           <div><b>{fmtDist(totals.km)}</b><span>Distance</span></div>
@@ -68,7 +72,7 @@ export default function TerraHome({ goRecord, goDetail, goEdit }) {
 
       {/* ── Strava-style motivation dashboard ──
           Weekly goals ring + monthly recap card. Pure-client from the
-          activities list — no backend changes. Transforms the home
+          activities list - no backend changes. Transforms the home
           from a static gallery into a "your fitness journey" view. */}
       {list.length > 0 && (
         <div className="terra-stats-row">
@@ -82,11 +86,30 @@ export default function TerraHome({ goRecord, goDetail, goEdit }) {
         {list.length > 0 && <span className="terra-section-note">Tap a card to open it full-screen</span>}
       </div>
 
-      {loading && <div className="terra-empty"><b>Loading journeys…</b></div>}
+      {loading && (
+        <div className="terra-gallery-skeleton" aria-busy="true" aria-label="Loading journeys">
+          {[1, 2, 3].map(i => (
+            <span key={i} className="terra-gallery-sk">
+              <span className="terra-sk-art" />
+              <span className="terra-sk-line" />
+              <span className="terra-sk-line short" />
+            </span>
+          ))}
+        </div>
+      )}
       {!loading && list.length === 0 && (
         <div className="terra-empty">
-          <b>No journeys yet</b>
-          Tap <b style={{ color: 'var(--green-600)' }}>Start Activity</b>, move around, then finish to create your first TERRA story.
+          <span className="terra-empty-icon"><TerraIcon name="map" size={22} /></span>
+          <b className="terra-empty-title">No journeys yet</b>
+          <p className="terra-empty-sub">Record a ride and ROAM turns it into a story card you can share.</p>
+          <div className="terra-empty-steps">
+            <span className="tes"><TerraIcon name="crosshair" size={15} /> <b>Record</b> real GPS</span>
+            <span className="tes"><TerraIcon name="camera" size={15} /> <b>Style</b> map or photo</span>
+            <span className="tes"><TerraIcon name="share" size={15} /> <b>Share</b> a 9:16 card</span>
+          </div>
+          <button className="terra-btn primary big" onClick={() => goRecord(mode)}>
+            <TerraIcon name="crosshair" size={19} /> Start your first journey
+          </button>
         </div>
       )}
 
@@ -107,11 +130,47 @@ export default function TerraHome({ goRecord, goDetail, goEdit }) {
 const THUMB_W = 264;
 const THUMB_H = 330;
 
+/* Mini story-card preview in the hero's right column. It mirrors the user's
+   latest real journey when one exists. With no journeys it renders the card
+   background only - no invented route, title, or statistics. */
+function HeroPreview({ activity }) {
+  const ref = useRef(null);
+  const meta = activity
+    ? `${fmtDist(activity.distanceKm)} km · ${fmtDuration(activity.durationSec)}${activity.hasElevation ? ` · ${Math.round(activity.elevationGainM || 0)} m climb` : ''}`
+    : 'Your recorded route appears here';
+  useEffect(() => {
+    if (ref.current) {
+      drawRideArt(
+        ref.current,
+        activity
+          ? { ...activity, bg: 'map' }
+          : { bg: 'map', mapStyle: 'dark', previewRoute: [] },
+        null
+      );
+    }
+  }, [activity]);
+  return (
+    <div className="terra-hero-visual">
+      <div className="thv-card">
+        <canvas ref={ref} width={THUMB_W} height={THUMB_H} />
+        <span className="thv-scrim" />
+        <span className="thv-top">
+          <span className="thv-badge">{activity ? 'Latest journey' : 'Story card'}</span>
+          <span className="thv-badge ghost">9:16</span>
+        </span>
+        <span className="thv-bottom">
+          <b>{activity?.title || 'No journey yet'}</b>
+          <span>{meta}</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function JourneyCard({ activity: a, onOpen, onEdit }) {
   const artRef = useRef(null);
-  const photoRef = useRef(null);
 
-  // Only Map (dark/standard) and Photo exist now — legacy 'color'/'black' cards
+  // Only Map (dark/standard) and Photo exist now - legacy 'color'/'black' cards
   // are read as Map so no solid colour can ever appear on the gallery.
   const isPhoto = a.bg === 'photo';
   const mapStyle = a.mapStyle === 'dark' ? 'dark' : 'normal'; // legacy 'light' → normal
@@ -121,18 +180,48 @@ function JourneyCard({ activity: a, onOpen, onEdit }) {
   useEffect(() => {
     const c = artRef.current;
     if (!c) return;
-    // photo art needs the actual file
-    if (isPhoto && a.photo) {
-      const img = new Image();
-      img.onload = () => { photoRef.current = img; drawRideArt(c, a, img); };
-      img.onerror = () => { photoRef.current = null; drawRideArt(c, a, null); };
-      img.src = a.photo.startsWith('http') ? a.photo : a.photo; // same-origin /uploads path
+    let alive = true;
+    let objUrl = null;
+
+    const paint = (img) => {
+      if (alive) drawRideArt(c, a, img);
+    };
+
+    if (isPhoto) {
+      if (a.photo) {
+        // Backward compatibility: older API responses embedded the photo.
+        const src = a.photo.startsWith('data:') ? a.photo : absoluteUrl(a.photo);
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => paint(img);
+        img.onerror = () => paint(null);
+        img.src = src;
+      } else if (a.hasPhoto && a._id) {
+        // New list responses omit the base64 photo - fetch it as an
+        // authenticated blob, then draw it into the card canvas.
+        axios.get(`/api/terra/activities/${a._id}/photo`, { responseType: 'blob' })
+          .then((res) => {
+            if (!alive) return;
+            objUrl = URL.createObjectURL(res.data);
+            const img = new Image();
+            img.onload = () => paint(img);
+            img.onerror = () => paint(null);
+            img.src = objUrl;
+          })
+          .catch(() => paint(null));
+      } else {
+        paint(null);
+      }
     } else {
-      photoRef.current = null;
-      drawRideArt(c, a, null);
+      paint(null);
     }
+
+    return () => {
+      alive = false;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [a._id, a.bg, a.mapStyle, a.photo]);
+  }, [a._id, a.bg, a.mapStyle, a.photo, a.hasPhoto]);
 
   return (
     <article className="terra-journey">
@@ -159,7 +248,7 @@ function JourneyCard({ activity: a, onOpen, onEdit }) {
           <button type="button" className="tj-btn" onClick={onOpen}><TerraIcon name="eye" size={16} /> Open journey</button>
           <button type="button" className="tj-btn solid" onClick={onEdit}><TerraIcon name="pen" size={15} /> Edit story</button>
         </div>
-        <div className="tj-co2">🌱 {Number(a.co2SavedKg || co2SavedKg(a.mode, a.distanceKm)).toFixed(2)} kg CO₂ avoided</div>
+        <div className="tj-co2"><TerraIcon name="leaf" size={14} /> {Number(a.co2SavedKg || co2SavedKg(a.mode, a.distanceKm)).toFixed(2)} kg CO₂ avoided</div>
       </div>
     </article>
   );
@@ -173,12 +262,12 @@ export function drawRideArt(canvas, a, img) {
 
   const mapStyle = a.mapStyle === 'dark' ? 'dark' : 'normal'; // legacy 'light' → normal
   const PAL = {
-    dark: { c0: '#0c1210', c1: '#17231b', grid: 'rgba(255,255,255,0.05)', road: 'rgba(255,255,255,0.10)', water: 'rgba(90,140,255,0.10)', park: 'rgba(60,180,120,0.10)', route: '#4ade80', routeGlow: 'rgba(74,222,128,0.35)', ink: '#ffffff' },
-    normal: { c0: '#e9efe6', c1: '#dbe6d5', grid: 'rgba(20,50,30,0.08)', road: 'rgba(120,100,70,0.20)', water: 'rgba(96,165,250,0.35)', park: 'rgba(134,200,130,0.55)', route: '#0d7a43', routeGlow: 'rgba(13,122,67,0.35)', ink: '#0c2a18' },
+    dark: { c0: '#0c1210', c1: '#17231b', grid: 'rgba(255,255,255,0.05)', road: 'rgba(255,255,255,0.10)', water: 'rgba(90,140,255,0.10)', park: 'rgba(60,180,120,0.10)', route: '#fc4c02', routeGlow: 'rgba(252,76,2,0.36)', ink: '#ffffff' },
+    normal: { c0: '#e9efe6', c1: '#dbe6d5', grid: 'rgba(20,50,30,0.08)', road: 'rgba(120,100,70,0.20)', water: 'rgba(96,165,250,0.35)', park: 'rgba(134,200,130,0.55)', route: '#fc4c02', routeGlow: 'rgba(252,76,2,0.4)', ink: '#0c2a18' },
   };
 
-  // A photo draws when the actual file is available. Everything else — map
-  // cards AND any legacy colour/black card — draws as the map card, so a solid
+  // A photo draws when the actual file is available. Everything else - map
+  // cards AND any legacy colour/black card - draws as the map card, so a solid
   // colour can never appear on the gallery.
   if (a.bg === 'photo' && img) {
     cover(ctx, img, w, h);
@@ -188,7 +277,7 @@ export function drawRideArt(canvas, a, img) {
     g.addColorStop(1, 'rgba(0,0,0,0.66)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
-    drawRoute(ctx, activityRoute(a.route), w, h, 'rgba(255,255,255,0.35)', '#ffffff', '#ffffff');
+    drawRoute(ctx, activityRoute(a.previewRoute || a.route), w, h, 'rgba(252,76,2,0.36)', '#fc4c02', '#ffffff');
     return;
   }
 
@@ -210,7 +299,7 @@ export function drawRideArt(canvas, a, img) {
   }
   ctx.strokeStyle = p.road; ctx.lineWidth = 5;
   ctx.beginPath(); ctx.moveTo(-10, h * 0.52); ctx.bezierCurveTo(w * 0.3, h * 0.2, w * 0.55, h * 0.85, w + 10, h * 0.44); ctx.stroke();
-  drawRoute(ctx, activityRoute(a.route), w, h, p.routeGlow, p.route, p.ink);
+  drawRoute(ctx, activityRoute(a.previewRoute || a.route), w, h, p.routeGlow, p.route, p.ink);
 }
 
 function drawRoute(ctx, route, w, h, glowCol, mainCol, dotCol) {

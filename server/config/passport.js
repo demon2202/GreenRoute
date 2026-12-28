@@ -3,6 +3,17 @@ const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const LocalStrategy = require('passport-local').Strategy;
 const User = require('../models/User');
 
+// Same normalization as local registration so Google profiles cannot bypass it.
+const sanitizeName = (value) =>
+    String(value).replace(/[<>\x00-\x1F\x7F]/g, '').trim().slice(0, 50);
+
+const normalizeGoogleEmail = (record) => {
+    if (!record || typeof record.value !== 'string') return null;
+    const email = record.value.trim().toLowerCase();
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+    return email;
+};
+
 passport.serializeUser((user, done) => {
     done(null, user.id);
 });
@@ -30,7 +41,7 @@ passport.use(new LocalStrategy({
         }
 
         if (!user.password) {
-            // Generic message — don't reveal the auth provider
+            // Generic message - don't reveal the auth provider
             return done(null, false, { message: 'Invalid email or password.' });
         }
 
@@ -47,7 +58,7 @@ passport.use(new LocalStrategy({
 }));
 
 // Google OAuth Strategy
-// Only registered when credentials exist — otherwise the server would be
+// Only registered when credentials exist - otherwise the server would be
 // unable to start at all for local/dev environments that never use Google
 // sign-in (email/password auth is always available).
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
@@ -58,45 +69,70 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
         clientID: GOOGLE_CLIENT_ID,
         clientSecret: GOOGLE_CLIENT_SECRET,
         callbackURL: '/api/auth/google/callback',
-        proxy: true
+        proxy: true,
+        state: true
     },
     async (accessToken, refreshToken, profile, done) => {
         try {
-            // Safely parse email and handle cases where profile.emails is undefined or empty
-            const email = profile.emails && profile.emails[0] && profile.emails[0].value
-                ? profile.emails[0].value.toLowerCase()
-                : null;
-
-            const searchConditions = [{ googleId: profile.id }];
-            if (email) {
-                searchConditions.push({ email });
+            const googleId = typeof profile?.id === 'string' ? profile.id.trim() : '';
+            if (!googleId) {
+                return done(null, false, {
+                    message: 'Google sign-in did not provide an account identifier. Please try again.',
+                    code: 'GOOGLE_PROFILE_INVALID'
+                });
             }
 
-            const existingUser = await User.findOne({ 
-                $or: searchConditions
-            });
+            const emailRecord = Array.isArray(profile.emails) ? profile.emails[0] : null;
+            const email = normalizeGoogleEmail(emailRecord);
+            const emailVerified = emailRecord?.verified === true;
 
+            if (!email || !emailVerified) {
+                return done(null, false, {
+                    message: 'A verified email address is required.',
+                    code: 'GOOGLE_EMAIL_UNVERIFIED'
+                });
+            }
+
+            // A returning Google user is identified by stable Google ID.
+            const linkedUser = await User.findOne({ googleId });
+            if (linkedUser) {
+                return done(null, linkedUser);
+            }
+
+            // Never auto-link Google sign-in to an existing account by email.
+            const existingUser = await User.findOne({ email });
             if (existingUser) {
-                if (!existingUser.googleId) {
-                    existingUser.googleId = profile.id;
-                    await existingUser.save();
+                if (existingUser.googleId) {
+                    // Same email belongs to a different Google account.
+                    return done(null, false, {
+                        message: 'This email is already linked to a different Google account. Please sign in with your password instead.',
+                        code: 'GOOGLE_ACCOUNT_MISMATCH'
+                    });
                 }
-                return done(null, existingUser);
+                // Existing password/local account: require password sign-in instead of linking.
+                return done(null, false, {
+                    message: 'An account with this email already exists. Please sign in with your password instead.',
+                    code: 'GOOGLE_PASSWORD_ACCOUNT'
+                });
             }
 
-            // Fallback unique email if Google profile has no email associated
-            const userEmail = email || `google-${profile.id}@greenroute.local`;
+            const safeDisplayName = sanitizeName(profile.displayName || '')
+                || sanitizeName(email.split('@')[0])
+                || 'GreenRoute User';
+            const photo = Array.isArray(profile.photos) && typeof profile.photos[0]?.value === 'string'
+                ? profile.photos[0].value
+                : '';
 
             const user = await new User({
-                googleId: profile.id,
-                displayName: profile.displayName,
-                email: userEmail,
-                image: profile.photos?.[0]?.value || ''
+                googleId,
+                displayName: safeDisplayName,
+                email,
+                image: photo
             }).save();
-            
-            done(null, user);
+
+            return done(null, user);
         } catch (err) {
-            done(err, null);
+            return done(err, null);
         }
     })
   );

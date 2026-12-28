@@ -101,6 +101,14 @@ const GoogleMark = ({ size = 17 }) => (
   </svg>
 );
 
+const OAUTH_ERROR_MESSAGES = {
+  google_password_account: 'An account with this email already exists. Please sign in with your password instead.',
+  google_account_mismatch: 'This email is already linked to a different Google account. Please sign in with your password instead.',
+  google_email_unverified: 'Google did not share a verified email address. Verify your email with Google and try again, or sign in with your password.',
+  google_profile_invalid: 'Google sign-in could not read your account details. Please try again or sign in with your password.',
+  auth_failed: 'Google sign-in could not be completed. Please try again or sign in with your password.',
+};
+
 const Login = ({ onLogin }) => {
   const [mode, setMode] = useState('login');
   const [form, setForm] = useState({ displayName: '', email: '', password: '' });
@@ -109,6 +117,21 @@ const Login = ({ onLogin }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [oauthBusy, setOauthBusy] = useState(false);
   const [liveRoute, setLiveRoute] = useState(null);
+  const [oauthError, setOauthError] = useState(() => {
+    try {
+      const code = new URLSearchParams(window.location.search).get('error');
+      return code ? (OAUTH_ERROR_MESSAGES[code] || OAUTH_ERROR_MESSAGES.auth_failed) : '';
+    } catch {
+      return '';
+    }
+  });
+  const [sessionExpired, setSessionExpired] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('expired') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const isSignup = mode === 'signup';
   const mapStyle = useMemo(() => {
@@ -188,6 +211,8 @@ const Login = ({ onLogin }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setSessionExpired(false);
+    setOauthError('');
     const found = validate();
     if (Object.keys(found).length) { setErrors(found); return; }
     setLoading(true);
@@ -213,12 +238,16 @@ const Login = ({ onLogin }) => {
   };
 
   const handleGoogleLogin = () => {
+    setSessionExpired(false);
+    setOauthError('');
     const base = axios.defaults.baseURL || 'https://greenroute-backend-syxi.onrender.com';
     window.location.href = `${base}/api/auth/google`;
   };
 
   const switchMode = (target) => {
     if (target === mode) return;
+    setSessionExpired(false);
+    setOauthError('');
     setMode(target);
     setForm({ displayName: '', email: '', password: '' });
     setErrors({});
@@ -304,6 +333,20 @@ const Login = ({ onLogin }) => {
               Create account
             </button>
           </div>
+
+          {sessionExpired && !errors.general && (
+            <div className="auth-alert" role="status">
+              <AlertIcon />
+              <span>Your session has expired. Please sign in again.</span>
+            </div>
+          )}
+
+          {oauthError && !errors.general && (
+            <div className="auth-alert" role="alert">
+              <AlertIcon />
+              <span>{oauthError}</span>
+            </div>
+          )}
 
           {errors.general && (
             <div className="auth-alert" role="alert">

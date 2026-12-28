@@ -1,4 +1,4 @@
-// CO₂ equivalences — converts abstract "kg CO₂ saved" numbers into
+// CO₂ equivalences - converts abstract "kg CO₂ saved" numbers into
 // concrete, tangible comparisons users actually understand.
 //
 // Factors (per kg CO₂):
@@ -41,15 +41,15 @@ export function computeEquivalences(co2Kg) {
 // Format the equivalences into a shareable one-liner.
 export function formatEquivalences(co2Kg) {
   const e = computeEquivalences(co2Kg);
-  return `🌳 ${e.trees} trees · 🚗 ${e.carKm} km driving · 🔌 ${e.phoneCharges} phone charges`;
+  return `${e.trees} trees · ${e.carKm} km driving · ${e.phoneCharges} phone charges`;
 }
 
 // Pick the 3 most impressive equivalences for compact display.
 export function topEquivalences(co2Kg) {
   const e = computeEquivalences(co2Kg);
   return [
-    { icon: '🌳', value: e.trees, label: 'trees planted', suffix: '' },
-    { icon: '🚗', value: e.carKm, label: 'km of driving avoided', suffix: 'km' },
-    { icon: '🔌', value: e.phoneCharges, label: 'phone charges', suffix: '' },
+    { value: e.trees, label: 'trees planted', suffix: '' },
+    { value: e.carKm, label: 'km of driving avoided', suffix: 'km' },
+    { value: e.phoneCharges, label: 'phone charges', suffix: '' },
   ];
 }

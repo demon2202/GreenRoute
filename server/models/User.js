@@ -19,6 +19,11 @@ const UserSchema = new mongoose.Schema({
     password: {
         type: String
     },
+    tokenVersion: {
+        type: Number,
+        default: 0,
+        min: 0
+    },
     image: {
         type: String,
         default: ''
@@ -42,7 +47,7 @@ const UserSchema = new mongoose.Schema({
         type: Map,
         of: mongoose.Schema.Types.Mixed,
         default: () => new Map([
-            ['transportModes', ['Walking', 'Cycling', 'Public Transit', 'Mixed Routes']],
+            ['transportModes', ['Walking', 'Cycling', 'Mixed Routes']],
             ['sustainabilityPriority', 'Eco First'],
             ['weatherSensitivity', 'Moderate'],
             ['maxWalkingDistance', 3],
@@ -53,6 +58,7 @@ const UserSchema = new mongoose.Schema({
         ])
     },
     tripHistory: [{
+        clientId: { type: String, default: '' },
         originName: { type: String, required: true },
         destinationName: { type: String, required: true },
         originCoords: {
@@ -121,6 +127,19 @@ const UserSchema = new mongoose.Schema({
         lat: { type: Number },
         lng: { type: Number }
     },
+    // Home / Work shortcuts for the one-box SearchBox.
+    // Shape: { home: { coordinates: [lng, lat], name: String }, work: {...} }
+    // Either or both may be null until the user sets them.
+    homeWork: {
+        home: {
+            coordinates: { type: [Number] },
+            name: { type: String, default: '' }
+        },
+        work: {
+            coordinates: { type: [Number] },
+            name: { type: String, default: '' }
+        }
+    },
     movementHistory: {
         type: [{
             lat: { type: Number, required: true },
@@ -140,18 +159,13 @@ UserSchema.index({ 'territoryStats.empireScore': -1 });
 UserSchema.index({ 'territoryStats.areaOwned': -1 });
 
 // Hash password before saving
-UserSchema.pre('save', async function(next) {
+UserSchema.pre('save', async function() {
     if (!this.isModified('password') || !this.password) {
-        return next();
+        return;
     }
-    
-    try {
-        const salt = await bcrypt.genSalt(10);
-        this.password = await bcrypt.hash(this.password, salt);
-        next();
-    } catch (error) {
-        next(error);
-    }
+
+    const salt = await bcrypt.genSalt(10);
+    this.password = await bcrypt.hash(this.password, salt);
 });
 
 // Method to compare passwords

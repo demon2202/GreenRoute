@@ -22,8 +22,23 @@ const TerritoryAttackSchema = new mongoose.Schema({
         default: 0
     },
     checkpointsVisited: {
-        type: [Boolean],
+        type: [mongoose.Schema.Types.Mixed],
         default: []
+    },
+    // Server-owned attack timing. startedAt is fixed when the session is created
+    // and never reset by repeated /attack/start calls; lastLapAt is null until
+    // the first accepted lap and is updated atomically with each counted lap.
+    startedAt: {
+        type: Date,
+        default: Date.now
+    },
+    lastLapAt: {
+        type: Date,
+        default: null
+    },
+    createdAt: {
+        type: Date,
+        default: Date.now
     },
     updatedAt: {
         type: Date,

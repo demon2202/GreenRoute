@@ -42,11 +42,30 @@ function saveRecent(place) {
     localStorage.setItem(RECENTS_KEY, JSON.stringify(cur.slice(0, MAX_RECENTS)));
   } catch { /* ignore */ }
 }
+/* A saved home/work shortcut is only real if it has a usable name and two
+   finite coordinates. Empty placeholder objects from older server defaults
+   ({ coordinates: [], name: '' }) are treated as unset. */
+function normalizePlace(place) {
+  if (!place || typeof place !== 'object') return null;
+  const coords = place.coordinates;
+  if (!Array.isArray(coords) || coords.length !== 2) return null;
+  if (typeof coords[0] !== 'number' || typeof coords[1] !== 'number') return null;
+  if (!Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) return null;
+  if (typeof place.name !== 'string' || !place.name.trim()) return null;
+  return { ...place, coordinates: [coords[0], coords[1]], name: place.name };
+}
+function normalizeHomeWork(raw) {
+  return {
+    home: normalizePlace(raw?.home),
+    work: normalizePlace(raw?.work),
+  };
+}
 function loadHomeWork() {
-  try { return JSON.parse(localStorage.getItem(HOME_WORK_KEY) || '{}'); } catch { return {}; }
+  try { return normalizeHomeWork(JSON.parse(localStorage.getItem(HOME_WORK_KEY) || '{}')); }
+  catch { return { home: null, work: null }; }
 }
 function saveHomeWork(hw) {
-  try { localStorage.setItem(HOME_WORK_KEY, JSON.stringify(hw)); } catch { /* ignore */ }
+  try { localStorage.setItem(HOME_WORK_KEY, JSON.stringify(normalizeHomeWork(hw))); } catch { /* ignore */ }
 }
 
 /* ── Forward search ──
@@ -462,16 +481,14 @@ export default function SearchBox({
     (async () => {
       try {
         const { data } = await axios.get('/api/places/home-work', { timeout: 4000 });
-        if (cancelled || !data) return;
-        // Only overwrite local if the server actually has data
-        if (data.home || data.work) {
-          const serverHW = {
-            home: data.home?.coordinates ? data.home : null,
-            work: data.work?.coordinates ? data.work : null,
-          };
-          setHomeWork(serverHW);
-          saveHomeWork(serverHW);
-        }
+        if (cancelled || !data || typeof data !== 'object') return;
+        if (!('home' in data) && !('work' in data)) return;
+        // The server is the source of truth (including clearing a shortcut
+        // on another device). Normalize invalid legacy placeholders to null
+        // so blank pills / hidden "Set Home"/"Set Work" never render.
+        const serverHW = normalizeHomeWork(data);
+        setHomeWork(serverHW);
+        saveHomeWork(serverHW);
       } catch { /* endpoint may not exist yet on older servers - fail silently */ }
     })();
     return () => { cancelled = true; };
@@ -640,6 +657,22 @@ export default function SearchBox({
               <path d="M17 8v12M17 20l4-4M17 20l-4-4"/>
             </svg>
           </button>
+        </div>
+      )}
+
+      {/* ── Destination pill (when destination is set) ── */}
+      {destination && (
+        <div className="sb-dest-pill">
+          <span className="sb-dest-dot" />
+          <span className="sb-dest-label" title={destination.name}>
+            To: {String(destination.name || 'Destination').split(',')[0].trim() || 'Destination'}
+          </span>
+          <button
+            className="sb-dest-clear"
+            onClick={() => { setDestination(null); onPlacePin('dest', null); }}
+            title="Clear destination"
+            aria-label="Clear destination"
+          ><SbIcon name="close" size={12} /></button>
         </div>
       )}
 

@@ -1,9 +1,9 @@
 // ─────────────────────────────────────────────────────────────
-// Global map colour preference (USER-chosen — independent of the
+// Global map colour preference (USER-chosen - independent of the
 // app's light/dark chrome theme).
 //   'normal' → standard/colourful basemap (route-planner look)
 //   'dark'   → black basemap
-// Defaults before the user picks: route planner → normal, TERRA → dark.
+// Defaults before the user picks: route planner → normal, ROAM → dark.
 // Stored in localStorage for instant effect + synced to the account so it
 // follows the user across devices (server POST /api/mapstyle).
 // ─────────────────────────────────────────────────────────────
@@ -34,7 +34,7 @@ export async function setMapStyle(style) {
   try { localStorage.setItem(KEY, style); } catch { /* noop */ }
   try {
     await axios.post('/api/mapstyle', { mapStyle: style });
-  } catch { /* offline / not logged in — local still applies */ }
+  } catch { /* offline / not logged in - local still applies */ }
 }
 
 /** Copy the account value into localStorage when a user logs in (once). */

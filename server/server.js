@@ -5,7 +5,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const session = require('express-session');
-const MongoStore = require('connect-mongo');
+const { MongoStore } = require('connect-mongo');
 const passport = require('passport');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
@@ -26,8 +26,30 @@ const app = express();
 
 
 const IS_PROD = process.env.NODE_ENV === 'production';
-const COOKIE_SECURE = process.env.COOKIE_SECURE !== 'false';
-const ALLOW_SIMULATION = process.env.ALLOW_SIMULATION === 'true';
+
+// GR_TEST_MODE=1 raises the in-process rate limits so the isolated test API
+// (spawned by tests/run-all.cjs) can serve the whole suite from one cold start.
+// It is a test-only switch and must be ignored in production.
+const GR_TEST_MODE = process.env.GR_TEST_MODE === '1' && !IS_PROD;
+if (process.env.GR_TEST_MODE === '1') {
+    if (GR_TEST_MODE) {
+        console.warn('GR_TEST_MODE=1 active (non-production): API rate limits raised for tests.');
+    } else {
+        console.warn('GR_TEST_MODE=1 ignored in production: API rate limits unchanged.');
+    }
+}
+const SERVER_WS_URL = process.env.SERVER_URL
+    ? process.env.SERVER_URL.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:').replace(/\/+$/, '')
+    : null;
+
+// Fail early instead of starting with unsigned sessions or an insecure
+// cross-site cookie configuration. TOKEN_SECRET is checked by utils/token.
+if (!process.env.COOKIE_KEY || process.env.COOKIE_KEY.length < 32) {
+    throw new Error('COOKIE_KEY must be set to at least 32 characters.');
+}
+if (!process.env.MONGO_URI) {
+    throw new Error('MONGO_URI must be set.');
+}
 
 app.set('trust proxy', 1);
 
@@ -55,9 +77,9 @@ app.use(
                     'https://events.mapbox.com',
                     process.env.CLIENT_URL,
                     process.env.SERVER_URL,
+                    SERVER_WS_URL,
                     'https://api.openweathermap.org',
                     'https://api.waqi.info',
-                    process.env.SERVER_URL ? process.env.SERVER_URL.replace(/^https/, 'wss') : null,
                     'ws://localhost:5000',
                     'ws://127.0.0.1:5000',
                 ].filter(Boolean),
@@ -77,14 +99,12 @@ app.use(
     })
 );
 
-app.use(mongoSanitize());
-
 const limiter = rateLimit({
     // Roomier than a plain API cap: a single TERRA story-card render fetches a
     // dozen+ map tiles through /api/terra/tile, so 200/15min would throttle
     // genuine users mid-export. Auth stays tightly capped below.
     windowMs: 15 * 60 * 1000,
-    max: 2400,
+    max: GR_TEST_MODE ? 1000000 : 2400,
     message: 'Too many requests from this IP'
 });
 
@@ -92,7 +112,7 @@ app.use('/api', limiter);
 
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 15,
+    max: GR_TEST_MODE ? 1000000 : 15,
     message: 'Too many login attempts, please try again later'
 });
 
@@ -131,7 +151,14 @@ const originGuard = (req, res, next) => {
     if (authHeader.startsWith('Bearer ')) return next();
 
     const origin = req.headers.origin;
-    if (!origin) return next();
+    // Browser cookie sessions need an Origin on state-changing requests.
+    // Native/API clients without an Origin must use the bearer token instead.
+    if (!origin) {
+        if (req.isAuthenticated && req.isAuthenticated()) {
+            return res.status(403).json({ message: 'Origin required for session-authenticated requests.' });
+        }
+        return next();
+    }
 
     if (!ALLOWED_ORIGINS.includes(origin)) {
         return res.status(403).json({ message: 'Forbidden: cross-origin request rejected.' });
@@ -144,12 +171,13 @@ app.use(express.urlencoded({
     extended: true,
     limit: '15mb'
 }));
+app.use(mongoSanitize({ replaceWith: '_' }));
 app.use(cookieParser());
 
+// Legacy /uploads path for journey photos stored by older versions of the
+// app. Current media is kept in MongoDB (see routes/terra.js); these files are
+// served read-only with nosniff and no directory listing when present.
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
-// Uploaded media is served statically. Files are named with 96-bit random
-// hex (unguessable) and served with nosniff + no directory listing so a
-// browser can never be tricked into executing an uploaded file.
 app.use(
     '/uploads',
     express.static(UPLOADS_DIR, {
@@ -188,7 +216,9 @@ app.use(
             touchAfter: 24 * 3600
         }),
         cookie: {
-            secure: COOKIE_SECURE,
+            // SameSite=None is only accepted by browsers with Secure enabled.
+            // Never allow an environment override to weaken production cookies.
+            secure: IS_PROD || process.env.COOKIE_SECURE !== 'false',
             httpOnly: true,
             sameSite: IS_PROD ? 'none' : 'lax',
             maxAge: 24 * 60 * 60 * 1000
@@ -199,6 +229,12 @@ app.use(
 app.use(passport.initialize());
 app.use(passport.session());
 app.use('/api', originGuard);
+// API responses are user-specific and change after every saved trip or edit.
+// Never let the browser or an intermediary reuse a stale JSON response.
+app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+});
 
 process.on('unhandledRejection', (reason, promise) => {
     console.error('Unhandled Rejection at:', promise, 'reason:', reason);
@@ -234,18 +270,26 @@ if (IS_PROD && SELF_URL) {
 }
 
 app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+
     if (err.isCorsError || (err.message && err.message.startsWith('CORS:'))) {
         return res.status(403).json({ message: 'Forbidden: origin not allowed.' });
     }
 
+    const status = Number.isInteger(err.status) && err.status >= 400 && err.status <= 599
+        ? err.status
+        : 500;
+
     if (!IS_PROD) {
-        console.error(err.stack);
+        console.error(err.stack || err);
     } else {
         console.error(`[${new Date().toISOString()}] ${err.message}`);
     }
 
-    res.status(err.status || 500).json({
-        message: IS_PROD ? 'Internal server error' : err.message
+    res.status(status).json({
+        message: IS_PROD && status >= 500
+            ? 'Internal server error'
+            : (err.message || 'Request failed')
     });
 });
 

@@ -1,12 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 /**
- * Toast + Modal system — replaces alert() / window.confirm() with
+ * Toast + Modal system - replaces alert() / window.confirm() with
  * accessible, styled in-app dialogs.
  *
  * Usage:
  *   const { toast, confirm } = useUI();
- *   toast('Saved successfully ✓', 'success');
+ *   toast('Saved successfully', 'success');
  *   const ok = await confirm('Delete this trip?', { danger: true });
  */
 

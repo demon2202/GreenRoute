@@ -24,6 +24,11 @@ module.exports = {
                 try {
                     const user = await User.findById(decoded.id);
                     if (user) {
+                        const tokenVersion = Number.isInteger(decoded.version) ? decoded.version : 0;
+                        const currentVersion = Number.isInteger(user.tokenVersion) ? user.tokenVersion : 0;
+                        if (tokenVersion !== currentVersion) {
+                            return res.status(401).json({ msg: 'Session revoked. Please log in again.' });
+                        }
                         req.user = user;
                         return next();
                     }

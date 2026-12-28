@@ -161,26 +161,47 @@ const SavedPlaces = ({ user }) => {
     };
   }, [showAddModal]);
 
-  // Load places and trip history from backend with localStorage fallback
+  // Load places and trip history from backend. The server list is the shared
+  // source of truth; device-only fallback entries (local_*) stay visible until
+  // they can be deleted or synced, while server entries are cached for offline.
   const fetchPlaces = useCallback(async () => {
+    const readLocal = () => {
+      try {
+        const parsed = JSON.parse(localStorage.getItem('gr_saved_places') || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch { return []; }
+    };
+    const mergePlaces = (serverPlaces, localPlaces) => {
+      const merged = [];
+      const seen = new Set();
+      [...(serverPlaces || []), ...(localPlaces || [])].forEach((p) => {
+        if (!p) return;
+        const key = String(p._id || p.id || '') ||
+          `${String(p.name || '').trim().toLowerCase()}|${Number(p.coordinates?.lat ?? p.lat).toFixed(5)}|${Number(p.coordinates?.lng ?? p.lng).toFixed(5)}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        merged.push(p);
+      });
+      return merged;
+    };
     try {
       const [placesRes, historyRes] = await Promise.allSettled([
         axios.get('/api/saved-places'),
         axios.get('/api/history')
       ]);
-      if (placesRes.status === 'fulfilled' && Array.isArray(placesRes.value.data) && placesRes.value.data.length > 0) {
-        setPlaces(placesRes.value.data);
-        localStorage.setItem('gr_saved_places', JSON.stringify(placesRes.value.data));
+      if (placesRes.status === 'fulfilled' && Array.isArray(placesRes.value.data)) {
+        const localOnly = readLocal().filter((p) => String(p.id || p._id || '').startsWith('local_'));
+        const merged = mergePlaces(placesRes.value.data, localOnly);
+        setPlaces(merged);
+        try { localStorage.setItem('gr_saved_places', JSON.stringify(merged)); } catch { /* ignore */ }
       } else {
-        const local = JSON.parse(localStorage.getItem('gr_saved_places') || '[]');
-        setPlaces(local);
+        setPlaces(readLocal());
       }
       if (historyRes.status === 'fulfilled' && Array.isArray(historyRes.value.data)) {
         setUserTrips(historyRes.value.data);
       }
     } catch {
-      const local = JSON.parse(localStorage.getItem('gr_saved_places') || '[]');
-      setPlaces(local);
+      setPlaces(readLocal());
     } finally {
       setLoading(false);
     }
@@ -210,18 +231,25 @@ const SavedPlaces = ({ user }) => {
     navigate('/');
   };
 
-  // Delete saved place
+  // Delete saved place. Server-backed places only disappear from the list and
+  // cache after the API confirms deletion (or reports it is already gone).
   const handleDeletePlace = async (id, e) => {
-    e.stopPropagation();
-    try {
-      if (id && !id.toString().startsWith('local_')) {
+    if (e && e.stopPropagation) e.stopPropagation();
+    const localOnly = !id || String(id).startsWith('local_');
+    if (!localOnly) {
+      try {
         await axios.delete(`/api/saved-places/${id}`);
+      } catch (err) {
+        if (err?.response?.status !== 404) {
+          showToast('Could not remove the saved place. Please try again.');
+          return;
+        }
       }
-    } catch {}
-    
+    }
+
     const updated = places.filter(p => (p._id || p.id) !== id);
     setPlaces(updated);
-    localStorage.setItem('gr_saved_places', JSON.stringify(updated));
+    try { localStorage.setItem('gr_saved_places', JSON.stringify(updated)); } catch { /* ignore */ }
     showToast('Place removed from saved destinations');
   };
 
@@ -250,6 +278,7 @@ const SavedPlaces = ({ user }) => {
       preferredMode: ['cycling', 'walking'].includes(newPlace.mode) ? newPlace.mode : 'cycling'
     };
 
+    let savedLocallyOnly = false;
     try {
       const res = await axios.post('/api/saved-places', payload);
       if (res.data?.place) {
@@ -257,17 +286,19 @@ const SavedPlaces = ({ user }) => {
       } else {
         const localObj = { ...payload, id: 'local_' + Date.now(), savedAt: new Date().toISOString() };
         setPlaces(prev => [localObj, ...prev]);
+        savedLocallyOnly = true;
       }
     } catch {
       const localObj = { ...payload, id: 'local_' + Date.now(), savedAt: new Date().toISOString() };
       const updated = [localObj, ...places];
       setPlaces(updated);
-      localStorage.setItem('gr_saved_places', JSON.stringify(updated));
+      try { localStorage.setItem('gr_saved_places', JSON.stringify(updated)); } catch { /* ignore */ }
+      savedLocallyOnly = true;
     }
 
     setShowAddModal(false);
     setNewPlace({ name: '', category: 'Home', address: '', mode: 'cycling' });
-    showToast('Destination added to Saved Places!');
+    showToast(savedLocallyOnly ? 'Saved on this device only.' : 'Destination added to Saved Places!');
   };
 
   // Filter and search

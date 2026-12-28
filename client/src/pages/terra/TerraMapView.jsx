@@ -9,21 +9,23 @@ const DOT = (bg) => ({
 });
 
 /**
- * Interactive TERRA map (Mapbox GL if a token exists, free MapLibre
+ * Interactive ROAM map (Mapbox GL if a token exists, free MapLibre
  * otherwise). Map colours follow the USER's map preference (normal vs
- * dark) — NOT the app light/dark chrome theme. TERRA defaults to the dark
+ * dark) - NOT the app light/dark chrome theme. ROAM defaults to the dark
  * (black) map until the user picks otherwise.
  *
  * While recording (follow) a green "you are here" dot tracks the fix;
  * finished routes fit the whole viewport with start (green) and finish
  * (orange) markers.
  */
-export default function TerraMapView({ points, center, zoom, follow = false, fit = false, onReady, nav = false, showTheme = false, themeTogglePos = 'tr' }) {
+export default function TerraMapView({ points, center, zoom, follow = false, fit = false, onReady, nav = false, showTheme = false, themeTogglePos = 'tr', initialTheme }) {
   const hostRef = useRef(null);
   const wrapRef = useRef({ map: null, Lib: null, userDot: null, startMarker: null, finishMarker: null });
   const pointsRef = useRef([]);
   const [failed, setFailed] = useState(false);
-  const [theme, setTheme] = useState(() => resolveMapStyle('terra'));
+  const [theme, setTheme] = useState(() =>
+    initialTheme === 'dark' || initialTheme === 'normal' ? initialTheme : resolveMapStyle('terra')
+  );
 
   useEffect(() => {
     pointsRef.current = points || [];
@@ -70,7 +72,7 @@ export default function TerraMapView({ points, center, zoom, follow = false, fit
       }
       if (pts.length >= 2) {
         makeDot('startMarker', '#16a34a', [pts[0].lng, pts[0].lat]);
-        if (!isFollow) makeDot('finishMarker', '#ff5a1c', last);
+        if (!isFollow) makeDot('finishMarker', '#fb923c', last);
       }
     } catch (e) {
       // never let marker/track cosmetics break recording
@@ -78,10 +80,28 @@ export default function TerraMapView({ points, center, zoom, follow = false, fit
     }
   }
 
+  // Re-fit the route after a viewport change (phone rotation, sidebar expand).
+  // The initial fit is a one-shot, so without this an already-open journey
+  // stayed zoomed for the old screen size and the route could be clipped.
+  useEffect(() => {
+    if (!fit) return undefined;
+    let t;
+    const onResize = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const wrap = wrapRef.current;
+        if (wrap.map && (pointsRef.current?.length || 0) >= 2) fitRoute(wrap.map, pointsRef.current);
+      }, 250);
+    };
+    window.addEventListener('resize', onResize);
+    return () => { clearTimeout(t); window.removeEventListener('resize', onResize); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fit]);
+
   // Create the map ONLY ONCE on mount. Theme changes are handled in-place
   // by flipTheme() which calls setMapStyleTheme() (a live style swap, no
   // recreation). Previously the [theme] dep recreated the whole map every
-  // toggle — wasted ~400ms and dropped the user's current zoom/position.
+  // toggle - wasted ~400ms and dropped the user's current zoom/position.
   useEffect(() => {
     let disposed = false;
     const wrap = wrapRef.current;
@@ -97,6 +117,12 @@ export default function TerraMapView({ points, center, zoom, follow = false, fit
         wrap.map = map;
         wrap.Lib = Lib;
         applyTrack(wrap, pointsRef.current, follow);
+        // The points effect below runs BEFORE the async map exists and bails
+        // out, so without this fit call a detail map would stay zoomed at the
+        // finish point (showTrack's easeTo) forever.
+        if (!follow && fit && (pointsRef.current?.length || 0) >= 2) {
+          fitRoute(map, pointsRef.current);
+        }
         if (onReady) onReady({ map, Lib, applyTheme: (t) => { if (t === 'dark' || t === 'normal') setTheme(t); } });
       })
       .catch(() => {
@@ -115,13 +141,13 @@ export default function TerraMapView({ points, center, zoom, follow = false, fit
       wrap.finishMarker = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // mount only — theme handled by flipTheme
+  }, []); // mount only - theme handled by flipTheme
 
   const flipTheme = async (next) => {
     setTheme((cur) => {
       const n = next || (cur === 'dark' ? 'normal' : 'dark');
       setMapStyle(n); // persist preference
-      // Live style swap — no map recreation. Re-applies the track after the
+      // Live style swap - no map recreation. Re-applies the track after the
       // new style settles so the route always stays visible.
       setMapStyleTheme(wrapRef.current.map, n);
       setTimeout(() => applyTrack(wrapRef.current, pointsRef.current, follow), 80);

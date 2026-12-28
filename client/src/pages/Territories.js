@@ -196,11 +196,36 @@ const isOwnerMe = (owner, account) => {
   return Boolean(ownerId && me && String(ownerId) === String(me));
 };
 
+// Helpful per-reason messages for C-01 server claim rejections.
+const GPS_SIGNAL_UNAVAILABLE_MSG = 'GPS signal unavailable. Make sure your device GPS is enabled and try again.';
+
+const formatClaimRejection = (data) => {
+  if (!data) return 'Failed to claim territory.';
+  switch (data.reason) {
+    case 'TOO_FEW_POINTS':
+      return `Not enough GPS track points yet (${data.points ?? 0}/${data.required ?? 8}). Keep GPS on, walk the full outline, and try again.`;
+    case 'STALE_TRACK':
+      return `Your last GPS update is too old (${data.ageSec ?? '?'}s old; max ${data.maxAgeSec ?? 30}s). Keep GPS tracking on and try again.`;
+    case 'COVERAGE_LOW': {
+      const coveredPct = Math.round(Number(data.coverage ?? 0) * 100);
+      const requiredPct = Math.round(Number(data.required ?? 0.7) * 100);
+      return `Your walk covered ${coveredPct}% of the outline (${requiredPct}% needed). Walk the full boundary and try again — your path is kept.`;
+    }
+    case 'TOO_FAST':
+      return `That loop was too fast to verify (${data.elapsedSec ?? '?'}s; at least ${data.requiredSec ?? '?'}s needed). Walk at a normal pace and try again — your path is kept.`;
+    case 'DAILY_CAP':
+      return `Daily claim limit reached${data.limit ? ` (${data.limit} per rolling 24 hours)` : ''}. Try again once an earlier claim is more than 24 hours old.`;
+    default:
+      return data.error || 'Failed to claim territory.';
+  }
+};
+
 const Territories = ({ user, theme }) => {
   const mapContainer = useRef(null);
   const map = useRef(null);
   const socket = useRef(null);
   const watchIdRef = useRef(null);
+  const trackRequestRef = useRef(null);
   const userMarkerRef = useRef(null);
   const territoryMarkersRef = useRef({});
 
@@ -228,14 +253,83 @@ const Territories = ({ user, theme }) => {
   const [attackLapsCompleted, setAttackLapsCompleted] = useState(0);
   const [attackCheckpoints, setAttackCheckpoints] = useState([]);
   const [attackVisitedCheckpoints, setAttackVisitedCheckpoints] = useState([]);
+  // Client-side countdown derived from server-issued retryAfterSec; the server
+  // remains authoritative on whether a lap is accepted.
+  const [attackCooldownUntil, setAttackCooldownUntil] = useState(0);
+  const [attackCooldownSec, setAttackCooldownSec] = useState(0);
 
   const [errorMsg, setErrorMsg] = useState('');
   const [mapErrorMsg, setMapErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [noMapToken, setNoMapToken] = useState(false);
 
+  // Rejection banners (claim denials, attack 429s) are pinned for at least 10s
+  // and are never cleared by trailing GPS fixes. One shared timer prevents an
+  // older error timeout from clearing a newer message early.
+  const errorMsgRef = useRef('');
+  const errorTimerRef = useRef(null);
+  const pinnedErrorRef = useRef(false);
+  const clearErrorTimer = useCallback(() => {
+    if (errorTimerRef.current) {
+      clearTimeout(errorTimerRef.current);
+      errorTimerRef.current = null;
+    }
+  }, []);
+  const clearErrorMsg = useCallback(() => {
+    clearErrorTimer();
+    pinnedErrorRef.current = false;
+    errorMsgRef.current = '';
+    setErrorMsg('');
+  }, [clearErrorTimer]);
+  const showErrorMsg = useCallback((message, durationMs, pinned = false) => {
+    clearErrorTimer();
+    pinnedErrorRef.current = pinned;
+    errorMsgRef.current = message;
+    setErrorMsg(message);
+    if (durationMs > 0) {
+      errorTimerRef.current = setTimeout(() => {
+        errorTimerRef.current = null;
+        if (errorMsgRef.current === message) {
+          pinnedErrorRef.current = false;
+          errorMsgRef.current = '';
+          setErrorMsg('');
+        }
+      }, durationMs);
+    }
+  }, [clearErrorTimer]);
+  // Transient GPS errors must never overwrite a pinned claim/attack rejection.
+  const showGpsErrorMsg = useCallback((message, durationMs) => {
+    if (pinnedErrorRef.current) return;
+    showErrorMsg(message, durationMs);
+  }, [showErrorMsg]);
+  const clearGpsErrorMsg = useCallback(() => {
+    if (errorMsgRef.current === GPS_SIGNAL_UNAVAILABLE_MSG) {
+      clearErrorMsg();
+    }
+  }, [clearErrorMsg]);
+
   // Dynamic user territoryStats tracking
   const [userStats, setUserStats] = useState(user?.territoryStats || { areaOwned: 0, empireScore: 0 });
+
+  // Tick the lap countdown once per second-ish while it is active.
+  useEffect(() => {
+    if (!attackCooldownUntil) {
+      setAttackCooldownSec(0);
+      return undefined;
+    }
+    const tick = () => {
+      const remainingMs = attackCooldownUntil - Date.now();
+      if (remainingMs <= 0) {
+        setAttackCooldownSec(0);
+        setAttackCooldownUntil(0);
+        return;
+      }
+      setAttackCooldownSec(Math.ceil(remainingMs / 1000));
+    };
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [attackCooldownUntil]);
 
   // Screen Wake Lock API handler
   const requestWakeLock = useCallback(async () => {
@@ -627,6 +721,7 @@ const Territories = ({ user, theme }) => {
   // state updater (side effects inside updaters double-fire under StrictMode).
   const activePathRef = useRef([]);
   const claimInFlightRef = useRef(false);
+  const claimRejectedGateRef = useRef(null);
 
   const setPath = useCallback((next) => {
     activePathRef.current = next;
@@ -636,6 +731,7 @@ const Territories = ({ user, theme }) => {
   // Submit territory capture request. Returns true when the server accepted it.
   const submitClaim = useCallback(async (lat, lng, boundary, isSim = false) => {
     try {
+      clearErrorMsg();
       const { data } = await axios.post('/api/territory/claim', {
         lat,
         lng,
@@ -657,54 +753,127 @@ const Territories = ({ user, theme }) => {
       return true;
     } catch (err) {
       console.error('Error claiming territory:', err);
-      const msg = err.response?.data?.error || 'Failed to claim territory.';
-      setErrorMsg(msg);
-      setTimeout(() => setErrorMsg(''), 5000);
+      // Keep claim rejections on screen for at least 10s; trailing GPS fixes
+      // must not clear them. Clearing the path or a fresh claim attempt can.
+      showErrorMsg(formatClaimRejection(err.response?.data), 12000, true);
       return false;
     }
-  }, [fetchVisibleCells, fetchActivities, fetchUserStats]);
+  }, [fetchVisibleCells, fetchActivities, fetchUserStats, clearErrorMsg, showErrorMsg]);
 
   // Perimeter attack state. One ref is the source of truth so a lap is never
   // submitted from a stale React closure.
-  const attackRef = useRef({ cell: null, checkpoints: [], visited: [], firstVisited: -1, laps: 0, submitting: false });
+  const attackRef = useRef({
+    cell: null,
+    checkpoints: [],
+    visited: [],
+    firstVisited: -1,
+    laps: 0,
+    submitting: false,
+    starting: false,
+    lastStartAttemptAt: 0,
+    nextLapAt: 0,
+    lapBlocked: false,
+  });
+
+  // Arm the client-side lap countdown from server-provided retryAfterSec.
+  // Countdown display is UX only; /attack/lap still enforces server time.
+  const armLapCooldown = useCallback((retryAfterSec) => {
+    const sec = Number(retryAfterSec);
+    if (Number.isFinite(sec) && sec > 0) {
+      const until = Date.now() + Math.ceil(sec) * 1000;
+      attackRef.current.nextLapAt = until;
+      setAttackCooldownUntil(until);
+      setAttackCooldownSec(Math.ceil(sec));
+    } else {
+      attackRef.current.nextLapAt = 0;
+      setAttackCooldownUntil(0);
+      setAttackCooldownSec(0);
+    }
+  }, []);
 
   const resetAttack = useCallback((message) => {
-    attackRef.current = { cell: null, checkpoints: [], visited: [], firstVisited: -1, laps: 0, submitting: false };
+    attackRef.current = {
+      cell: null,
+      checkpoints: [],
+      visited: [],
+      firstVisited: -1,
+      laps: 0,
+      submitting: false,
+      starting: false,
+      lastStartAttemptAt: 0,
+      nextLapAt: 0,
+      lapBlocked: false,
+    };
     setCurrentAttackCell(null);
     setAttackCheckpoints([]);
     setAttackVisitedCheckpoints([]);
     setAttackLapsCompleted(0);
+    setAttackCooldownUntil(0);
+    setAttackCooldownSec(0);
     if (message) {
-      setErrorMsg(message);
-      setTimeout(() => setErrorMsg(''), 4000);
+      showErrorMsg(message, 4000);
     }
-  }, []);
+  }, [showErrorMsg]);
 
-  const beginAttack = useCallback((territory) => {
-    const pts = Array.isArray(territory.boundary) ? territory.boundary.slice(0, -1) : [];
-    if (pts.length < 3) return;
-    attackRef.current = {
-      cell: territory,
-      checkpoints: pts,
-      visited: Array(pts.length).fill(false),
-      firstVisited: -1,
-      laps: 0,
-      submitting: false,
-    };
-    setCurrentAttackCell(territory);
-    setAttackCheckpoints(pts);
-    setAttackVisitedCheckpoints(Array(pts.length).fill(false));
-    setAttackLapsCompleted(0);
-    triggerHapticFeedback();
-    setSuccessMsg('Perimeter locked. Walk the full outline to log a lap.');
-    setTimeout(() => setSuccessMsg(''), 3500);
-  }, []);
+  // Enter attack mode only after the server confirms a tracked start. Repeated
+  // starts resume the existing server session without resetting its timer.
+  const startAttack = useCallback(async (territory, isSim = false) => {
+    const st = attackRef.current;
+    if (st.cell || st.starting) return;
+    st.starting = true;
+    st.lastStartAttemptAt = Date.now();
+    clearErrorMsg();
+    try {
+      // Make sure this fix's /track request has landed so the server sees a
+      // fresh GPS evidence point before evaluating /attack/start.
+      if (trackRequestRef.current) {
+        try { await trackRequestRef.current; } catch (_) { /* handled by /track caller */ }
+      }
+      const { data } = await axios.post('/api/territory/attack/start', {
+        territoryId: territory._id,
+        isSimulated: isSim
+      });
+
+      const latest = attackRef.current;
+      // Attack was cancelled/reset while the start request was in flight.
+      if (latest.starting !== true) return;
+
+      const pts = Array.isArray(territory.boundary) ? territory.boundary.slice(0, -1) : [];
+      if (pts.length < 3) {
+        latest.starting = false;
+        return;
+      }
+      latest.cell = territory;
+      latest.checkpoints = pts;
+      latest.visited = Array(pts.length).fill(false);
+      latest.firstVisited = -1;
+      latest.laps = Number(data.lapsCompleted) || 0;
+      latest.submitting = false;
+      latest.starting = false;
+      latest.nextLapAt = 0;
+      latest.lapBlocked = false;
+      setCurrentAttackCell(territory);
+      setAttackCheckpoints(pts);
+      setAttackVisitedCheckpoints(Array(pts.length).fill(false));
+      setAttackLapsCompleted(latest.laps);
+      armLapCooldown(data.retryAfterSec);
+      triggerHapticFeedback();
+      setSuccessMsg(data.message || 'Perimeter locked. Walk the full outline to log a lap.');
+      setTimeout(() => setSuccessMsg(''), 3500);
+    } catch (err) {
+      attackRef.current.starting = false;
+      console.error('Error starting attack:', err);
+      const msg = err.response?.data?.error || 'Unable to start attack. Stay near the perimeter with GPS on.';
+      showErrorMsg(msg, 4000);
+    }
+  }, [armLapCooldown, clearErrorMsg, showErrorMsg]);
 
   // Handle Attack Laps updates
   const submitLapCompletion = useCallback(async (territory, visited, isSim = false, coord = null) => {
     const st = attackRef.current;
     if (st.submitting) return;
     st.submitting = true;
+    clearErrorMsg();
     try {
       const attackerLat = coord ? coord[1] : currentCoords?.lat;
       const attackerLng = coord ? coord[0] : currentCoords?.lng;
@@ -733,6 +902,8 @@ const Territories = ({ user, theme }) => {
         st.firstVisited = -1;
         setAttackLapsCompleted(serverLaps);
         setAttackVisitedCheckpoints([...st.visited]);
+        st.lapBlocked = false;
+        armLapCooldown(data.retryAfterSec);
         setSuccessMsg(`Lap ${serverLaps} of ${territory.defenseLevel} logged. Keep walking.`);
       }
       setTimeout(() => setSuccessMsg(''), 4000);
@@ -740,13 +911,24 @@ const Territories = ({ user, theme }) => {
       fetchActivities();
     } catch (err) {
       console.error('Error recording lap:', err);
-      const msg = err.response?.data?.error || 'Failed to record lap progress.';
-      setErrorMsg(msg);
-      setTimeout(() => setErrorMsg(''), 4500);
+      const status = err.response?.status;
+      const responseData = err.response?.data || {};
+      if (status === 429) {
+        // Keep attack state and walked checkpoints intact; show server countdown
+        // and suppress re-submission until it expires. The 429 message stays up
+        // for at least 10s regardless of trailing GPS fixes.
+        const retrySec = Number(responseData.retryAfterSec);
+        const waitSec = Number.isFinite(retrySec) && retrySec > 0 ? Math.ceil(retrySec) : 2;
+        armLapCooldown(waitSec);
+        st.lapBlocked = true;
+        showErrorMsg(responseData.error || `Lap too soon. Next lap available in ${waitSec}s.`, 12000, true);
+      } else {
+        showErrorMsg(responseData.error || 'Failed to record lap progress.', 4500);
+      }
     } finally {
       attackRef.current.submitting = false;
     }
-  }, [currentCoords, fetchVisibleCells, fetchActivities, fetchUserStats, resetAttack, setPath]);
+  }, [currentCoords, fetchVisibleCells, fetchActivities, fetchUserStats, resetAttack, setPath, armLapCooldown, clearErrorMsg, showErrorMsg]);
 
   // Attack tracker: starts on a rival boundary, logs perimeter coverage, and
   // submits a lap only when the full outline has been walked.
@@ -765,7 +947,9 @@ const Territories = ({ user, theme }) => {
           if (d < bestD) { bestD = d; best = t; }
         }
       }
-      if (best && bestD < 25) beginAttack(best);
+      if (best && bestD < 25 && !st.starting && Date.now() - (st.lastStartAttemptAt || 0) >= 2000) {
+        startAttack(best, isSim);
+      }
       return;
     }
 
@@ -798,6 +982,13 @@ const Territories = ({ user, theme }) => {
         ? st.firstVisited
         : st.visited.findIndex(Boolean);
       if (firstVisitedIdx !== -1 && getDistance(coord, st.checkpoints[firstVisitedIdx]) < 22) {
+        // After a 429, keep attack state/checkpoints intact and wait for the
+        // server-issued countdown before allowing another attempt.
+        if (st.lapBlocked) {
+          if (Date.now() < st.nextLapAt) return;
+          st.lapBlocked = false;
+        }
+        if (st.submitting) return;
         // Server validates each claimed checkpoint against the territory
         // boundary, so send coordinates rather than the local boolean mask.
         const visitedCoords = st.visited
@@ -808,7 +999,7 @@ const Territories = ({ user, theme }) => {
         submitLapCompletion(st.cell, visitedCoords, isSim, coord);
       }
     }
-  }, [beginAttack, resetAttack, submitLapCompletion]);
+  }, [startAttack, resetAttack, submitLapCompletion]);
 
   // Unified client track updater. Runs from the GPS watch callback, so it must
   // never depend on a state updater for side effects.
@@ -816,9 +1007,11 @@ const Territories = ({ user, theme }) => {
     lastGpsTimeRef.current = Date.now();
     const coord = [lng, lat];
 
-    // Report location update to backend track log (fire and forget).
-    axios.post('/api/territory/track', { lat, lng })
-      .catch((err) => console.error('Error logging position tracker:', err));
+    // Report location update to backend track log (fire and forget). Keep the
+    // promise so attack start can wait for the server-stamped point to land.
+    const trackReq = axios.post('/api/territory/track', { lat, lng });
+    trackReq.catch((err) => console.error('Error logging position tracker:', err));
+    trackRequestRef.current = trackReq.catch(() => null);
 
     const prev = activePathRef.current;
     if (prev.length > 0) {
@@ -833,65 +1026,63 @@ const Territories = ({ user, theme }) => {
     handleAttackMovement(coord, isSim);
     if (attackRef.current.cell || claimInFlightRef.current) return;
 
+    // After a server rejection the walked path stays on screen. Do not
+    // auto-resubmit while the player is still near the rejected loop closure;
+    // walking away lets a fresh loop attempt submit again.
+    if (claimRejectedGateRef.current) {
+      const gate = claimRejectedGateRef.current;
+      if (getDistance([gate.lng, gate.lat], coord) < 30) return;
+      claimRejectedGateRef.current = null;
+    }
+
     const loopResult = checkLoop(nextPath);
     if (!loopResult) return;
 
     if (loopResult.invalid) {
-      setErrorMsg(loopResult.invalid);
-      setTimeout(() => setErrorMsg(''), 5000);
+      showErrorMsg(loopResult.invalid, 5000);
       setPath([coord]);
       return;
     }
 
     const ring = loopResult.loopCoords;
-    // Send the user's actual GPS fix, not the polygon centroid. The server
-    // verifies movement against this point and computes the centroid itself;
-    // using the centroid here made a valid loop look like a GPS jump when
-    // the centre of the shape was far from where the walk actually ended.
+    // Boundary geometry is still the walked loop, but the server evaluates
+    // claim proof only from its own /track points. Wait for this fix's /track
+    // request so the closing fix is part of the server evidence before asking
+    // the server to verify the loop.
     claimInFlightRef.current = true;
-    setPath([]);
-    submitClaim(lat, lng, ring, isSim)
+    const trackWait = trackRequestRef.current || Promise.resolve();
+    trackWait
+      .then(() => submitClaim(lat, lng, ring, isSim))
+      .then((accepted) => {
+        if (accepted) {
+          claimRejectedGateRef.current = null;
+          setPath([]);
+        } else {
+          // Keep the walked path until a claim succeeds; gate duplicate
+          // auto-submits near this rejected closure point.
+          claimRejectedGateRef.current = { lat, lng };
+        }
+      })
       .finally(() => { claimInFlightRef.current = false; });
-  }, [handleAttackMovement, setPath, submitClaim]);
+  }, [handleAttackMovement, setPath, submitClaim, showErrorMsg]);
 
-  // WebSocket listeners for remote updates with mobile token auth
-  const handleRemoteClaim = useCallback(() => { fetchVisibleCells(); }, [fetchVisibleCells]);
-  const handleRemoteActivity = useCallback((newActivity) => {
-    if (!map.current) return;
-    const bounds = map.current.getBounds();
-    const coords = newActivity.location?.coordinates;
-    if (!coords || coords.length < 2) return;
-
-    // Socket payloads do not carry an _id (REST activities do). Derive a
-    // stable key so React list rendering and duplicate detection both work.
-    const activity = {
-      ...newActivity,
-      _id: newActivity._id || newActivity.id ||
-        `${newActivity.cellId || newActivity.type || 'activity'}-${newActivity.createdAt || Date.now()}`,
-    };
-    const isInside = bounds.contains([coords[0], coords[1]]);
-    setActivities(prev => {
-      if (prev.some(act => act._id === activity._id)) return prev;
-      return isInside ? [activity, ...prev].slice(0, 25) : prev;
-    });
-  }, []);
-
+  // Targeted WebSocket listeners for private updates (user:<id> rooms).
+  // Capture/changed territories are refetched via REST on map move/events.
   const handleStolenAlert = useCallback((data) => {
-    if (data.targetUserId && String(data.targetUserId) === String(userIdOf(userRef.current))) {
+    if (data?.message) {
       triggerHapticFeedback();
-      setErrorMsg(data.message);
-      setTimeout(() => setErrorMsg(''), 5000);
+      showErrorMsg(data.message, 5000);
     }
-  }, []);
+    fetchVisibleCells();
+    fetchActivities();
+  }, [fetchVisibleCells, fetchActivities, showErrorMsg]);
 
   // ── Real-time attack progress ──
-  // The server emits `attackProgress` on every lap of a territory attack.
-  // Previously NO client listened - the game felt dead because you couldn't see
-  // attacks happening in real time. Now we track active attacks on cells and
-  // surface a toast when YOUR territory is being attacked.
+  // The server emits `attackProgress` only to the attacker's and owner's
+  // user rooms; payloads carry `isOwner` instead of raw user IDs.
   const handleAttackProgress = useCallback((data) => {
     if (!data) return;
-    const { territoryId, attackerName, lapsCompleted, requiredLaps, ownerId } = data;
+    const { territoryId, attackerName, lapsCompleted, requiredLaps, isOwner } = data;
     if (!territoryId) return;
     attackedCellsRef.current.set(territoryId, {
       attackerName: attackerName || 'Someone',
@@ -899,35 +1090,39 @@ const Territories = ({ user, theme }) => {
       requiredLaps: requiredLaps || 3,
       ts: Date.now(),
     });
-    // Force a redraw so the pulsing animation kicks in
-    if (cellsRef.current.length) fetchVisibleCells();
+    // Refetch visible territories so map state/progress reflects the event.
+    fetchVisibleCells();
     // If it's MY territory being attacked, surface a prominent toast
-    const isMine = isOwnerMe(ownerId, userRef.current);
-    if (isMine && lapsCompleted === 1) {
+    if (isOwner && lapsCompleted === 1) {
       // Only toast on the FIRST lap to avoid spamming
       triggerHapticFeedback();
-      setErrorMsg(`${attackerName || 'Someone'} is attacking your territory. ${lapsCompleted}/${requiredLaps} laps.`);
-      setTimeout(() => setErrorMsg(''), 6000);
+      showErrorMsg(`${attackerName || 'Someone'} is attacking your territory. ${lapsCompleted}/${requiredLaps} laps.`, 6000);
     }
-  }, [fetchVisibleCells]);
+  }, [fetchVisibleCells, showErrorMsg]);
 
   useEffect(() => {
     const socketUrl = axios.defaults.baseURL || 'https://greenroute-backend-syxi.onrender.com';
-    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('gr_token') : null;
-    socket.current = io(socketUrl, { 
+    socket.current = io(socketUrl, {
       withCredentials: true,
-      auth: { token }
+      // Read the current token on every (re)connect attempt. Email changes
+      // rotate tokenVersion and store a fresh token in localStorage; a token
+      // captured once at mount would make automatic reconnects fail auth.
+      auth: (cb) => {
+        let token = null;
+        try {
+          token = typeof localStorage !== 'undefined' ? localStorage.getItem('gr_token') : null;
+        } catch { /* ignore storage errors */ }
+        cb({ token });
+      },
     });
 
-    socket.current.on('cellCaptured', handleRemoteClaim);
-    socket.current.on('activityCreated', handleRemoteActivity);
     socket.current.on('territoryStolen', handleStolenAlert);
     socket.current.on('attackProgress', handleAttackProgress);
 
     return () => {
       if (socket.current) socket.current.disconnect();
     };
-  }, [handleRemoteClaim, handleRemoteActivity, handleStolenAlert, handleAttackProgress]);
+  }, [handleStolenAlert, handleAttackProgress]);
 
   // GPS Marker avatar update
   const updateOrCreateUserMarker = useCallback((lat, lng) => {
@@ -1001,16 +1196,19 @@ const Territories = ({ user, theme }) => {
       stopSilentAudio();
 
       setIsTracking(false);
+      claimRejectedGateRef.current = null;
+      clearErrorMsg();
       setPath([]);
       resetAttack();
     } else {
       if (!navigator.geolocation) {
-        setErrorMsg('Geolocation is not supported by your browser. Try Chrome or Safari.');
+        showErrorMsg('Geolocation is not supported by your browser. Try Chrome or Safari.', 6000);
         return;
       }
 
-      setErrorMsg('');
+      clearErrorMsg();
       setIsTracking(true);
+      claimRejectedGateRef.current = null;
       setPath([]);
       resetAttack();
 
@@ -1023,7 +1221,7 @@ const Territories = ({ user, theme }) => {
         console.warn('GPS position error:', err);
         // err.code: 1 = PERMISSION_DENIED, 2 = POSITION_UNAVAILABLE, 3 = TIMEOUT
         if (err.code === 1) {
-          setErrorMsg('Location access denied. Please allow location permission in your browser settings.');
+          showGpsErrorMsg('Location access denied. Please allow location permission in your browser settings.', 8000);
           if (watchIdRef.current !== null) {
             navigator.geolocation.clearWatch(watchIdRef.current);
             watchIdRef.current = null;
@@ -1041,7 +1239,7 @@ const Territories = ({ user, theme }) => {
           // A transient "signal unavailable" (tunnel, cold start, next fix
           // pending) should not end the session: the watch is still live and
           // the next successful fix clears this message.
-          setErrorMsg('GPS signal unavailable. Make sure your device GPS is enabled and try again.');
+          showGpsErrorMsg(GPS_SIGNAL_UNAVAILABLE_MSG, 8000);
           return;
         }
         if (err.code === 3) {
@@ -1052,7 +1250,7 @@ const Territories = ({ user, theme }) => {
           }
           watchIdRef.current = navigator.geolocation.watchPosition(
             (pos) => {
-              setErrorMsg('');
+              clearGpsErrorMsg();
               lastGpsTimeRef.current = Date.now();
               const { latitude, longitude } = pos.coords;
               setCurrentCoords({ lat: latitude, lng: longitude });
@@ -1064,7 +1262,7 @@ const Territories = ({ user, theme }) => {
             },
             (retryErr) => {
               console.warn('GPS retry failed:', retryErr);
-              setErrorMsg('Could not get GPS signal. Check your device settings and try again.');
+              showGpsErrorMsg('Could not get GPS signal. Check your device settings and try again.', 6000);
               setIsTracking(false);
               releaseWakeLock();
               stopSilentAudio();
@@ -1080,7 +1278,7 @@ const Territories = ({ user, theme }) => {
 
       watchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => {
-          setErrorMsg('');
+          clearGpsErrorMsg();
           lastGpsTimeRef.current = Date.now();
           const { latitude, longitude } = pos.coords;
           setCurrentCoords({ lat: latitude, lng: longitude });
@@ -1155,10 +1353,11 @@ const Territories = ({ user, theme }) => {
       if (watchdogIntervalRef.current) {
         clearInterval(watchdogIntervalRef.current);
       }
+      clearErrorTimer();
       releaseWakeLock();
       stopSilentAudio();
     };
-  }, [releaseWakeLock, stopSilentAudio]);
+  }, [releaseWakeLock, stopSilentAudio, clearErrorTimer]);
 
 
 
@@ -1509,7 +1708,19 @@ const Territories = ({ user, theme }) => {
             </div>
           </div>
 
-          {errorMsg && <div className="alert-box error">{errorMsg}</div>}
+          {errorMsg && (
+            <div className="alert-box error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span>{errorMsg}</span>
+              <button
+                type="button"
+                onClick={clearErrorMsg}
+                aria-label="Dismiss alert"
+                style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontWeight: 900, fontSize: '1.1rem', lineHeight: 1, padding: '2px 4px', flexShrink: 0 }}
+              >
+                {'\u00d7'}
+              </button>
+            </div>
+          )}
           {successMsg && <div className="alert-box success">{successMsg}</div>}
 
           {isTracking && (
@@ -1648,6 +1859,13 @@ const Territories = ({ user, theme }) => {
                   }}
                 />
               </div>
+
+              {attackCooldownSec > 0 && (
+                <div style={{ marginTop: 10, fontSize: '0.8rem', fontWeight: 800, color: '#f59e0b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Next lap available in</span>
+                  <span data-testid="attack-cooldown">{attackCooldownSec}s</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1726,7 +1944,7 @@ const Territories = ({ user, theme }) => {
 
             {activePath.length > 0 && (
               <button
-                onClick={() => setPath([])}
+                onClick={() => { claimRejectedGateRef.current = null; clearErrorMsg(); setPath([]); }}
                 className="territory-clear"
               >
                 Clear current path

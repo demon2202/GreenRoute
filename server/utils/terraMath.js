@@ -1,5 +1,5 @@
 /**
- * Terra math helpers — the SINGLE source of truth for activity metrics.
+ * Terra math helpers - the SINGLE source of truth for activity metrics.
  * Distance, time, speed and eco values shown to the user are computed
  * here from the recorded GPS track. Nothing is hardcoded, nothing is
  * random. If a metric cannot be derived from real data it is reported
@@ -24,12 +24,12 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 // Plausible top speeds (km/h) per mode used only to filter GPS spikes
 // when computing max speed / distance. They are upper bounds, never
 // shown as results.
-const MODE_TOP_SPEED = { walking: 18, running: 30, cycling: 75, driving: 240 };
+const MODE_TOP_SPEED = { walkrun: 30, walking: 18, running: 30, cycling: 75, driving: 240 };
 
 /**
  * Compute metrics from a cleaned track.
  * @param {Array<{lat,lng,ele,ts}>} route raw recorded points (chronological)
- * @param {string} mode walking|running|cycling|driving
+ * @param {string} mode walkrun|walking|running|cycling|driving (legacy)
  * @param {number|null} durationSec official elapsed seconds (fallback to ts diff)
  */
 function computeMetrics(route, mode, durationSec) {
@@ -144,16 +144,16 @@ function computeMetrics(route, mode, durationSec) {
  * elsewhere (0.21 kg CO₂ per km). Cycling / walking / running emit ~0.
  */
 function ecoMetrics(mode, distanceKm) {
-  const HUMAN = ['cycling', 'walking', 'running'].includes(mode);
+  const HUMAN = ['cycling', 'walkrun', 'walking', 'running'].includes(mode);
   const co2SavedKg = HUMAN ? round2(distanceKm * 0.21) : 0;
 
   // Deterministic, explainable 0–100 score. No random values.
-  const base = { cycling: 95, walking: 90, running: 92, driving: 12 }[mode] || 50;
+  const base = { cycling: 95, walkrun: 91, walking: 90, running: 92, driving: 12 }[mode] || 50;
   const distanceBonus = Math.min(5, Math.floor(distanceKm / 10));
   const ecoScore = Math.max(0, Math.min(100, Math.round(base + (HUMAN ? distanceBonus : 0))));
 
   // Very rough kcal estimate (active modes only).
-  const kcalPerKm = { cycling: 32, walking: 62, running: 82, driving: 0 }[mode] || 0;
+  const kcalPerKm = { cycling: 32, walkrun: 72, walking: 62, running: 82, driving: 0 }[mode] || 0;
   const caloriesKcal = Math.round(kcalPerKm * distanceKm);
 
   return { co2SavedKg, ecoScore, caloriesKcal };

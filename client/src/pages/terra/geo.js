@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────
-// Shared geo + formatting helpers for the TERRA experience.
+// Shared geo + formatting helpers for the ROAM experience.
 // Mirrors server/utils/terraMath.js so live numbers match the
 // authoritative values the server stores.
 // ─────────────────────────────────────────────────────────────
@@ -32,6 +32,7 @@ export function trackDistanceKm(pts, maxSegKm = 2) {
 
 export const MODE_META = {
   cycling: { label: 'Cycling', color: '#57d06b', glyph: 'ride' },
+  walkrun: { label: 'Walk + Run', color: '#f2773a', glyph: 'run' },
   running: { label: 'Running', color: '#f2773a', glyph: 'run' },
   walking: { label: 'Walking', color: '#3aa6f2', glyph: 'walk' },
   driving: { label: 'Driving', color: '#b07cf0', glyph: 'drive' },
@@ -40,7 +41,7 @@ export const MODE_META = {
 export function defaultTitle(mode, when = new Date()) {
   const h = when.getHours();
   const part = h < 5 ? 'Night' : h < 12 ? 'Morning' : h < 17 ? 'Afternoon' : h < 21 ? 'Evening' : 'Night';
-  const label = { cycling: 'Ride', running: 'Run', walking: 'Walk', driving: 'Drive' }[mode] || 'Activity';
+  const label = { cycling: 'Ride', walkrun: 'Walk + Run', running: 'Run', walking: 'Walk', driving: 'Drive' }[mode] || 'Activity';
   return `${part} ${label}`;
 }
 
@@ -51,7 +52,7 @@ export function fmtDuration(sec) {
   const m = Math.floor((sec % 3600) / 60);
   const s = Math.floor(sec % 60);
   if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
-  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  if (m > 0) return `${m}m`;
   return `${s}s`;
 }
 
@@ -71,7 +72,7 @@ export function fmtDist(km) {
 }
 
 export function fmtSpeed(kmh) {
-  if (!Number.isFinite(kmh) || kmh <= 0) return '—';
+  if (!Number.isFinite(kmh) || kmh <= 0) return '-';
   return kmh.toFixed(1);
 }
 
@@ -101,7 +102,7 @@ export function weekdayShort(iso) {
 
 export function fmtPace(kmh) {
   // min per km, e.g. 5'21"
-  if (!Number.isFinite(kmh) || kmh <= 0.2) return '—';
+  if (!Number.isFinite(kmh) || kmh <= 0.2) return '-';
   const secPerKm = 3600 / kmh;
   const m = Math.floor(secPerKm / 60);
   const s = Math.floor(secPerKm % 60);

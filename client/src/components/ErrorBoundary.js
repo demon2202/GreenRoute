@@ -1,7 +1,7 @@
 import React from 'react';
 
 /**
- * Top-level error boundary — prevents a single render error from
+ * Top-level error boundary - prevents a single render error from
  * blanking the entire app. Catches errors from any descendant.
  */
 export default class ErrorBoundary extends React.Component {
@@ -15,8 +15,7 @@ export default class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    // In production, ship this to your logging service (Sentry, etc.)
-    // For now, log to console so we at least know it happened.
+    // Log for diagnostics; the fallback UI offers reset and reload recovery.
     // eslint-disable-next-line no-console
     console.error('[ErrorBoundary]', error, errorInfo);
   }
@@ -41,7 +40,7 @@ export default class ErrorBoundary extends React.Component {
           position: 'fixed', inset: 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           background: 'var(--bg-primary, #FBF9F4)',
-          fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+          fontFamily: "'Outfit', system-ui, sans-serif",
           padding: '2rem',
         }}>
           <div style={{
@@ -77,7 +76,7 @@ export default class ErrorBoundary extends React.Component {
               margin: '0 0 1.5rem',
             }}>
               An unexpected error occurred while rendering this page.
-              Your data is safe — try reloading.
+              Your data is safe - try reloading.
             </p>
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
               <button onClick={this.handleReset} style={{

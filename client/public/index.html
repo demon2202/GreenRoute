@@ -11,25 +11,44 @@
     <meta name="apple-mobile-web-app-title" content="GreenRoute" />
     <meta name="description" content="GreenRoute - Sustainable commuting, carbon tracking, and territory-based exploration." />
 
-    <!-- Google Fonts — preconnect + single stylesheet (CSS is @import-ed once in index.css too, but the link here wins) -->
+    <!-- Google Fonts - preconnect + single stylesheet (CSS is @import-ed once in index.css too, but the link here wins) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..800;1,6..72,400..700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..800;1,6..72,400..700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
     <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
     <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
 
     <title>GreenRoute - Eco Navigation</title>
 
-    <!-- Service worker registration for PWA offline support -->
+    <!-- Service worker registration for PWA offline support.
+         Local development never registers it, and actively removes older
+         registrations, so a stale bundle can't shadow freshly compiled code. -->
     <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function() {
-          navigator.serviceWorker.register('%PUBLIC_URL%/sw.js').catch(function(err) {
+      (function () {
+        if (!('serviceWorker' in navigator)) return;
+
+        var localHosts = ['localhost', '127.0.0.1', '::1'];
+        var isLocal = localHosts.indexOf(window.location.hostname) !== -1;
+
+        if (isLocal) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (reg) { reg.unregister(); });
+          }).catch(function () {});
+          if (window.caches) {
+            caches.keys().then(function (keys) {
+              keys.forEach(function (key) { caches.delete(key); });
+            }).catch(function () {});
+          }
+          return;
+        }
+
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('%PUBLIC_URL%/sw.js').catch(function (err) {
             console.warn('ServiceWorker registration failed:', err);
           });
         });
-      }
+      })();
     </script>
   </head>
   <body>

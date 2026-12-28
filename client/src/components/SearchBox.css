@@ -52,6 +52,51 @@
   color: var(--text-primary, #1C281F);
 }
 
+/* ── Active destination pill ── */
+.sb-dest-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 12px;
+  margin-bottom: 6px;
+  background: var(--bg-secondary, #fff);
+  border: 1.5px solid rgba(234, 67, 53, 0.45);
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.sb-dest-dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: #ea4335;
+  box-shadow: 0 0 0 3px rgba(234, 67, 53, 0.16);
+  flex-shrink: 0;
+}
+.sb-dest-label {
+  flex: 1; min-width: 0;
+  color: var(--text-primary, #1C281F);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-dest-clear {
+  border: none;
+  background: rgba(0,0,0,0.04);
+  color: var(--text-secondary, #5F7163);
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  padding: 4px;
+  flex-shrink: 0;
+  font-size: 16px;
+  line-height: 1;
+  width: 22px; height: 22px;
+  transition: background 0.15s ease;
+}
+.sb-dest-clear:hover {
+  background: rgba(0,0,0,0.1);
+  color: var(--text-primary, #1C281F);
+}
+
 /* ── Main search input ── */
 .sb-input-wrap {
   position: relative;

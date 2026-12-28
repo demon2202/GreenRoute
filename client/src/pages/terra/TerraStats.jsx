@@ -1,12 +1,13 @@
 import React, { useMemo } from 'react';
 import { fmtDist } from './geo';
+import { TerraIcon } from './Icons';
 import { computeEquivalences } from '../../utils/co2Equivalences';
 
 /* ────────────────────────────────────────────────────────────
-   TerraGoals + TerraRecap — Strava-style motivation cards
+   TerraGoals + TerraRecap - Strava-style motivation cards
    that transform TerraHome from a static gallery into a "your
    fitness journey" dashboard. Both are pure-client-side from
-   the existing /api/terra/activities list — no backend changes.
+   the existing /api/terra/activities list - no backend changes.
    ──────────────────────────────────────────────────────────── */
 
 const WEEKLY_GOAL_KM = 60; // default; matches User.preferences.monthlyGoal
@@ -35,7 +36,7 @@ function aggregateThisWeek(activities) {
   return { km, elevM, durationSec, co2, count: weekActivities.length };
 }
 
-/* Monthly recap — km + delta vs previous month + longest ride */
+/* Monthly recap - km + delta vs previous month + longest ride */
 function monthlyRecap(activities) {
   const now = new Date();
   const thisMonth = activities.filter(a => {
@@ -124,7 +125,7 @@ export function TerraGoals({ activities }) {
 
       {smashed && (
         <div className="tg-goal-smashed">
-          🎉 Goal smashed! You rode {fmtDist(week.km)} km this week.
+          <TerraIcon name="flag" size={15} /> Goal reached - you rode {fmtDist(week.km)} km this week.
         </div>
       )}
 
@@ -179,7 +180,7 @@ export function TerraRecap({ activities }) {
 
       {recap.km > 0 && (
         <div className="tr-equiv">
-          🌱 That's like planting <b>{equiv.trees}</b> trees or avoiding <b>{equiv.carKm}</b> km of driving.
+          <TerraIcon name="leaf" size={14} /> That's like planting <b>{equiv.trees}</b> trees or avoiding <b>{equiv.carKm}</b> km of driving.
         </div>
       )}
     </div>
