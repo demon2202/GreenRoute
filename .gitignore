@@ -54,5 +54,10 @@ Desktop.ini
 .vscode/
 *.swp
 
+# Archives and secret/binary files - never commit
+*.zip
+*.pem
+*.key
+
 
 .opencode-quota/
