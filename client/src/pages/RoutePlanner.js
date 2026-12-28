@@ -7,6 +7,7 @@ import { readMapStyle } from '../mapTheme';
 import SearchBox from '../components/SearchBox';
 import { invalidateCachedData } from '../utils/cache';
 import '../components/SearchBox.css';
+import './RoutePlanner.css';
 
 mapboxgl.accessToken = process.env.REACT_APP_MAPBOX_API_KEY;
 
