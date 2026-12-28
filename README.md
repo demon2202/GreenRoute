@@ -39,36 +39,36 @@ The repository contains two apps:
 ```mermaid
 flowchart TD
     subgraph Auth["Authentication"]
-        A1[Login / Signup] --> A2[Google OAuth]
-        A2 --> A3[Session + bearer token]
-        A3 --> A4[Logout / token revocation]
+        A1["Login / Signup"] --> A2["Google OAuth"]
+        A2 --> A3["Session + bearer token"]
+        A3 --> A4["Logout / token revocation"]
     end
 
     subgraph Plan["Plan a trip"]
-        P1[Route planner home] --> P2[Search origin/destination]
-        P2 --> P3[Mapbox directions]
-        P3 --> P4[Weather & AQI overlay]
-        P4 --> P5[Save trip to history]
+        P1["Route planner home"] --> P2["Search origin/destination"]
+        P2 --> P3["Mapbox directions"]
+        P3 --> P4["Weather & AQI overlay"]
+        P4 --> P5["Save trip to history"]
     end
 
     subgraph ROAM["ROAM journey recorder"]
-        R1[Record GPS track] --> R2[Save journey]
-        R2 --> R3[Photo & video upload]
-        R3 --> R4[Shareable story card]
+        R1["Record GPS track"] --> R2["Save journey"]
+        R2 --> R3["Photo & video upload"]
+        R3 --> R4["Shareable story card"]
     end
 
     subgraph Territory["Territory capture"]
-        T1[Walk boundary w/ GPS] --> T2[Server verifies track]
-        T2 --> T3[Claim territory]
-        T3 --> T4[Attack / defend]
-        T4 --> T5[Leaderboard]
+        T1["Walk boundary w/ GPS"] --> T2["Server verifies track"]
+        T2 --> T3["Claim territory"]
+        T3 --> T4["Attack / defend"]
+        T4 --> T5["Leaderboard"]
     end
 
     subgraph Profile["Profile & history"]
-        H1[Trip history] --> H2[Saved places]
-        H2 --> H3[Preferences]
-        H3 --> H4[Settings]
-        H4 --> H5[Leaderboard]
+        H1["Trip history"] --> H2["Saved places"]
+        H2 --> H3["Preferences"]
+        H3 --> H4["Settings"]
+        H4 --> H5["Leaderboard"]
     end
 
     Auth --> Plan
@@ -86,7 +86,7 @@ flowchart TD
 | **ROAM journey recorder** | Record GPS track, save journey, attach photo + video, build shareable story | `client/src/pages/Terra.js`, `server/routes/terra.js` |
 | **Territory capture** | Walk territory boundary with GPS, server verifies you actually traced it, claim it | `client/src/pages/Territories.js`, `server/routes/territory.js` |
 | **Territory attack / leaderboard** | Attack other territories, server-tracked laps, empire & carbon leaderboards | `server/routes/territory.js`, `client/src/pages/Leaderboard.js` |
-| **Trip history** | Saved trips with distance, duration, CO₂ saved, calories; CSV export | `client/src/pages/TripHistory.js`, `server/routes/api.js` |
+| **Trip history** | Saved trips with distance, duration, CO2 saved, calories; CSV export | `client/src/pages/TripHistory.js`, `server/routes/api.js` |
 | **Saved places** | Home/work shortcuts and favourite destinations | `client/src/pages/SavedPlaces.js`, `server/routes/api.js` |
 | **Settings / preferences** | Theme, map style, display name, sustainability priority, goals | `client/src/pages/Settings.js`, `client/src/pages/Preferences.js` |
 | **Leaderboard** | Carbon saved and territory/empire rankings across all users | `client/src/pages/Leaderboard.js`, `server/routes/territory.js` |
@@ -96,19 +96,22 @@ flowchart TD
 
 ## Screenshots
 
-Open the live site and navigate to each page:
+Below are real screenshots from the deployed app. Open the live site and navigate to each page:
 
-| Page | URL |
-|------|-----|
-| Home / route planner | https://green-route-seven.vercel.app/ |
-| Login | https://green-route-seven.vercel.app/login |
-| Territory map | https://green-route-seven.vercel.app/territory |
-| ROAM recorder | https://green-route-seven.vercel.app/roam |
-| Leaderboard | https://green-route-seven.vercel.app/leaderboard |
-| Trip history | https://green-route-seven.vercel.app/history |
-| Saved places | https://green-route-seven.vercel.app/saved |
-| Preferences | https://green-route-seven.vercel.app/preferences |
-| Settings | https://green-route-seven.vercel.app/settings |
+| Page | Screenshot | URL |
+|------|------------|-----|
+| Home / route planner | ![Home](screenshots/home-light.png) | https://green-route-seven.vercel.app/ |
+| Login | ![Login](screenshots/login-light.png) | https://green-route-seven.vercel.app/login |
+| Route planner | ![Planner](screenshots/planner-routes.png) | https://green-route-seven.vercel.app/ |
+| Territory map | ![Territory](screenshots/territory-claimed.png) | https://green-route-seven.vercel.app/territory |
+| ROAM recorder | ![ROAM record](screenshots/roam-record.png) | https://green-route-seven.vercel.app/roam |
+| ROAM story | ![ROAM story](screenshots/roam-story.png) | https://green-route-seven.vercel.app/roam |
+| Leaderboard | ![Leaderboard](screenshots/leaderboard.png) | https://green-route-seven.vercel.app/leaderboard |
+| Trip history | ![History](screenshots/history.png) | https://green-route-seven.vercel.app/history |
+| Saved places | ![Saved](screenshots/saved.png) | https://green-route-seven.vercel.app/saved |
+| Preferences | ![Preferences](screenshots/preferences.png) | https://green-route-seven.vercel.app/preferences |
+| Settings | ![Settings](screenshots/settings-light.png) | https://green-route-seven.vercel.app/settings |
+| Mobile drawer | ![Mobile](screenshots/mobile-drawer.png) | https://green-route-seven.vercel.app/ |
 
 > Full QA evidence (44 screenshots: light/dark, 1440px & 375px, edge cases) is in `audit/screenshots/` — local only, not committed to this public repository.
 
@@ -119,94 +122,70 @@ Open the live site and navigate to each page:
 Here is the complete, connected architecture diagram showing how every piece fits together — from the browser all the way to the database and external APIs.
 
 ```mermaid
-flowchart TB
-    subgraph Client["📱 Client — React (Create React App)"]
+flowchart TD
+    subgraph Client["Client - React (Create React App)"]
         direction TB
-        UI[Pages & components<br/>Login • Planner • ROAM • Territory<br/>Leaderboard • Settings • History]
-        API[axios API client<br/>Bearer token from localStorage<br/>withCredentials: true]
-        Socket[Socket.IO client<br/>Real-time territory events]
-        Map[Mapbox GL maps + search<br/>Public pk.* token]
+        UI["Pages and components"]
+        API["axios API client"]
+        Socket["Socket.IO client"]
+        Map["Mapbox GL maps"]
     end
 
-    subgraph Vercel["☁️ Vercel — Frontend hosting<br/>green-route-seven.vercel.app"]
+    subgraph Vercel["Vercel - Frontend hosting"]
         direction TB
-        Proxy[Reverse proxy<br/>/api → Render<br/>/health → Render<br/>/socket.io → Render]
-        Build[Static build<br/>client/build/]
+        Proxy["Reverse proxy to Render"]
+        Build["Static build client/build/"]
     end
 
-    subgraph Internet["🌐 HTTPS / WSS"]
-        Client -.->|Same-origin API calls| Proxy
-        Client -.->|Socket.IO over WSS| Proxy
-    end
-
-    subgraph Render["🖥️ Render — Backend<br/>greenroute-backend-syxi.onrender.com"]
+    subgraph Render["Render - Backend"]
         direction TB
-        GW[Express app + global middleware<br/>CORS • helmet • rateLimit • mongoSanitize<br/>originGuard • Cache-Control: no-store]
-        
+        GW["Express app + middleware"]
         subgraph Routes["Route groups"]
-            Auth[/api/auth<br/>register, login, logout,<br/>google OAuth, exchange]
-            Core[/api<br/>route, weather, aqi,<br/>history, saved-places,<br/>preferences, theme, profile]
-            Terr[/api/territory<br/>claim, track, attack/lap,<br/>leaderboard, notifications]
-            Terra[/api/terra<br/>activities, media, video,<br/>tile proxy]
+            Auth["/api/auth routes"]
+            Core["/api core routes"]
+            Terr["/api/territory routes"]
+            Terra["/api/terra routes"]
         end
-
-        Sockets[Socket.IO server<br/>Real-time capture/steal<br/>broadcasts]
+        Sockets["Socket.IO server"]
     end
 
-    subgraph DB["🗄️ MongoDB (Mongoose)"]
+    subgraph DB["MongoDB (Mongoose)"]
         direction TB
-        Users[(User<br/>profiles, tokens,<br/>sessions, prefs)]
-        Sess[(sessions<br/>connect-mongo store)]
-        TerrD[(Territory,<br/>TerritoryTrack,<br/>TerritoryAttack)]
-        TerraD[(TerraActivity,<br/>TerraVideo)]
+        Users["User collection"]
+        Sess["sessions collection"]
+        TerrD["Territory collections"]
+        TerraD["TerraActivity + TerraVideo"]
     end
 
-    subgraph External["🔗 Third-party APIs"]
-        Mapbox[Mapbox Directions<br/>+ tiles + geocoding]
-        Weather[OpenWeatherMap]
-        AQI[WAQI Air Quality]
-        Google[Google OAuth 2.0]
+    subgraph External["Third-party APIs"]
+        Mapbox["Mapbox Directions"]
+        Weather["OpenWeatherMap"]
+        AQI["WAQI Air Quality"]
+        Google["Google OAuth 2.0"]
     end
 
-    %% Client → Vercel → Render
     UI --> API
     UI --> Socket
     API --> Proxy
     Socket --> Proxy
     Proxy --> GW
 
-    %% Render internal flow
     GW --> Auth
     GW --> Core
     GW --> Terr
     GW --> Terra
     GW --> Sockets
 
-    %% Render → Database
     Auth --> Users
     Auth --> Sess
     Core --> Users
     Terr --> TerrD
     Terra --> TerraD
 
-    %% Render → External APIs
-    Core -.->|Server-side only<br/>secret keys never| Mapbox
-    Core -.->|Server-side only| Weather
-    Core -.->|Server-side only| AQI
+    Core -.-> Mapbox
+    Core -.-> Weather
+    Core -.-> AQI
     Auth -.-> Google
-
-    %% Styling
-    classDef client fill:#e1f5fe,stroke:#01579b,stroke-width:2px
-    classDef vercel fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px
-    classDef render fill:#fff3e0,stroke:#e65100,stroke-width:2px
-    classDef db fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
-    classDef ext fill:#ffebee,stroke:#b71c1c,stroke-width:2px
-    
-    class UI,API,Socket,Map client;
-    class Proxy,Build vercel;
-    class GW,Auth,Core,Terr,Terra,Sockets render;
-    class Users,Sess,TerrD,TerraD db;
-    class Mapbox,Weather,AQI,Google ext;
 ```
 
 ### How the pieces connect (step by step)
@@ -242,11 +221,10 @@ The server (`server/server.js`) is a single Express process that:
 
 ## How routes are saved
 
-Route planning and trip saving happen **entirely on the server**. The client never sends distance, CO₂, or calorie values it computed itself — the server recomputes everything.
+Route planning and trip saving happen **entirely on the server**. The client never sends distance, CO2, or calorie values it computed itself — the server recomputes everything.
 
 ```mermaid
 sequenceDiagram
-    autonumber
     participant C as Client (browser)
     participant V as Vercel proxy
     participant S as Server (Express)
@@ -264,8 +242,12 @@ sequenceDiagram
 
     C->>V: POST /api/history {route, mode, duration, clientId}
     V->>S: POST /api/history (proxied)
-    S->>S: recompute distance via haversine<br/>clamp duration 1-1440 min<br/>CO₂ = distance × modeEmission<br/>calories = distance × factor
-    S->>DB: append to user.tripHistory (max 200)<br/>recompute aggregated stats
+    S->>S: recompute distance via haversine
+    S->>S: clamp duration 1-1440 min
+    S->>S: CO2 = distance x modeEmission
+    S->>S: calories = distance x factor
+    S->>DB: append to user.tripHistory (max 200)
+    S->>DB: recompute aggregated stats
     DB-->>S: saved
     S-->>V: 201 trip saved
     V-->>C: 201 trip saved
@@ -277,8 +259,8 @@ sequenceDiagram
 |--------|-------------------|
 | **Distance** | Haversine formula over route points, capped at 2000 km |
 | **Duration** | Clamped to 1–1440 minutes |
-| **CO₂ saved** | `distance × (0.21 − modeEmission)` — walking/cycling = 0, transit = 0.04, driving = 0.21 kg/km |
-| **Calories** | `distance × 65` (walking) or `distance × 40` (cycling) |
+| **CO2 saved** | `distance x (0.21 − modeEmission)` — walking/cycling = 0, transit = 0.04, driving = 0.21 kg/km |
+| **Calories** | `distance x 65` (walking) or `distance x 40` (cycling) |
 | **Start/end gap** | Route must start/end within 1.5 km of declared places |
 
 Client-supplied metric values are **ignored**. Only server-computed values are stored.
@@ -291,26 +273,26 @@ This is GreenRoute's core differentiator: **territory capture is verified on the
 
 ```mermaid
 sequenceDiagram
-    autonumber
     participant C as Client (browser)
     participant T as Territory route
     participant DB as MongoDB
     participant S as Socket.IO
 
     C->>C: Walk boundary with GPS on (watchPosition)
-    C->>DB: POST /api/territory/track {lat, lng} (repeatedly)
+    C->>DB: POST /api/territory/track {lat, lng} repeatedly
     DB-->>C: store server-stamped track point (TerritoryTrack)
 
     C->>T: POST /api/territory/claim {boundary polygon}
-    T->>T: 1. Validate polygon (closed, no self-intersection,<br/>0.1–5 km perimeter, ≤0.5 km² area)
-    T->>DB: 2. Load user + last territory (15-min cooldown)
-    T->>DB: 3. Daily claim cap (new accounts 2/day, others 10/day,<br/>rolling 24h)
-    T->>DB: 4. Load server track points (last 2h) — NOT client lat/lng
-    T->>T: 5. Check evidence: ≥8 points, track fresh (<30s),<br/>≥70% boundary coverage, pace ≤15 km/h
+    T->>T: 1. Validate polygon closed, no self-intersection
+    T->>T: 2. Check size limits 0.1-5 km perimeter, <= 0.5 km2 area
+    T->>DB: 3. Load user + last territory (15-min cooldown)
+    T->>DB: 4. Daily claim cap check
+    T->>DB: 5. Load server track points (last 2 hours), NOT client lat/lng
+    T->>T: 6. Check evidence: 8+ points, fresh track, 70% boundary coverage, pace <= 15 km/h
     alt evidence OK
-        T->>DB: 6. Three-stage overlap check vs other users<br/>($geoIntersects + bbox + edge intersection)
+        T->>DB: 7. Three-stage overlap check vs other users
         alt no overlap
-            T->>DB: 7. Write Territory + TerritoryActivity +<br/>Notification in MongoDB transaction
+            T->>DB: 8. Write Territory + TerritoryActivity + Notification in transaction
             T->>S: emit capture events
             T-->>C: 200 Territory created
         else overlap
@@ -328,16 +310,16 @@ sequenceDiagram
 | `lat`/`lng` in claim body | Ignored as proof — only a coarse sanity check |
 | Client-drawn path/boundary | Re-validated geometrically (closed, no self-intersection, size limits) |
 | `isSimulated` flag | Blocked unless `ALLOW_SIMULATION=true` (dev/QA only) |
-| **Nothing** — GPS tracking is separate | **Server-stamped `TerritoryTrack` points** with speed/teleport checks |
+| GPS tracking is separate | **Server-stamped `TerritoryTrack` points** with speed/teleport checks |
 
 ### Server-side evidence checks before a claim is accepted
 
 1. **Minimum points** — at least 8 server-stamped track points in the last 2 hours
 2. **Freshness** — last GPS fix less than 30 seconds old
-3. **Boundary coverage** — tracked walk within 40 m of ≥70% of sampled boundary outline
-4. **Pace** — time between first/last on-boundary points must be ≥ perimeter at 15 km/h (no driving)
+3. **Boundary coverage** — tracked walk within 40 m of >= 70% of sampled boundary outline
+4. **Pace** — time between first/last on-boundary points must be >= perimeter at 15 km/h (no driving)
 5. **Cooldown** — 15 minutes between a user's own claims
-6. **Daily cap** — new accounts (<24 h): 2/day; everyone else: 10/day (rolling 24 h)
+6. **Daily cap** — new accounts (< 24 h): 2/day; everyone else: 10/day (rolling 24 h)
 7. **Overlap** — three-stage check so no two users own overlapping territory
 8. **Adjacent merge** — if new polygon touches user's own territory, they merge
 
@@ -349,46 +331,44 @@ Attacks are also server-authoritative:
 - Server creates/updates `TerritoryAttack` and increments laps itself (client's `lapsCompleted` is ignored)
 - Minimum elapsed time enforced on **every lap including the first**
 - Checkpoints must be near the boundary and ordered
-- When `lapsCompleted ≥ requiredLaps` (defense level), ownership transfers, notification written, capture/steal Socket.IO events emitted
+- When `lapsCompleted >= requiredLaps` (defense level), ownership transfers, notification written, capture/steal Socket.IO events emitted
 
 ---
 
 ## How ROAM journey recording works (server-verified)
 
-ROAM (TERRA) is GreenRoute's Strava-style journey recorder. A user records a real GPS track, and the server turns it into a journey with authoritative metrics, an optional photo, an optional video clip, and a shareable story card. **The server is the authority** — the client never sends distance, CO₂, or calorie values it computed itself.
+ROAM (TERRA) is GreenRoute's Strava-style journey recorder. A user records a real GPS track, and the server turns it into a journey with authoritative metrics, an optional photo, an optional video clip, and a shareable story card. **The server is the authority** — the client never sends distance, CO2, or calorie values it computed itself.
 
 ```mermaid
 sequenceDiagram
-    autonumber
     participant C as Client (browser)
     participant T as Terra route
     participant DB as MongoDB
 
-    C->>C: Record GPS track via watchPosition<br/>(lat, lng, ts, elevation)
-    C->>T: POST /api/terra/activities {route, mode, startTime,<br/>endTime, title, caption, ...}
-    T->>T: Validate route (2–4000 points, valid coords, end ≥ start)
+    C->>C: Record GPS track via watchPosition (lat, lng, ts, elevation)
+    C->>T: POST /api/terra/activities {route, mode, startTime, endTime, title, caption}
+    T->>T: Validate route (2-4000 points, valid coords, end >= start)
     T->>T: Compute metrics server-side (terraMath utils)
-    T->>T: distanceKm, avgSpeedKmh, maxSpeedKmh<br/>elevationGain/lossM, co2SavedKg,<br/>caloriesKcal, ecoScore (0–100)
-    T->>DB: Write TerraActivity scoped to req.user.id<br/>(own collection, never in User doc)
+    T->>DB: Write TerraActivity scoped to req.user.id
     T-->>C: 201 journey created + hasPhoto/hasVideo flags
 
     alt Photo
         C->>T: POST /api/terra/media (multipart, max 8 MB, image/*)
-        T->>T: Validate magic bytes (PNG/JPEG/WebP/GIF),<br/>reject fake bytes
+        T->>T: Validate magic bytes (PNG/JPEG/WebP/GIF), reject fake bytes
         T->>T: Convert to base64 data URI
         C->>T: PATCH /api/terra/activities/:id {photo: dataURI}
-        T->>DB: Store photo inside activity document<br/>(no files on disk)
+        T->>DB: Store photo inside activity document (no files on disk)
     end
 
     alt Video
-        C->>T: POST /api/terra/activities/:id/video<br/>(multipart, max 12 MB, mp4/webm/mov)
-        T->>T: Validate magic header (ftyp/EBML), min 1 KB,<br/>MIME match
+        C->>T: POST /api/terra/activities/:id/video (multipart, max 12 MB, mp4/webm/mov)
+        T->>T: Validate magic header (ftyp/EBML), min 1 KB, MIME match
         T->>DB: Upsert TerraVideo binary (no disk)
-        C->>T: GET /api/terra/activities/:id/video<br/>(HTTP Range streaming, 206)
+        C->>T: GET /api/terra/activities/:id/video (HTTP Range streaming, 206)
         T->>DB: Stream video bytes with nosniff
     end
 
-    C->>T: PATCH /api/terra/activities/:id {title, caption, bg,<br/>mapStyle, cardStats}
+    C->>T: PATCH /api/terra/activities/:id {title, caption, bg, mapStyle, cardStats}
     T->>T: Sanitize title/caption/videoCaption; ignore client metrics
     T->>DB: Update story fields only
     T-->>C: 200 story updated
@@ -403,7 +383,7 @@ sequenceDiagram
 | Client sends | Server actually uses / computes |
 |--------------|---------------------------------|
 | Route points (lat/lng/ts) | Validated, stored as raw track |
-| Distance / duration / CO₂ / calories | **Ignored** — recomputed by `computeMetrics`/`ecoMetrics` from track |
+| Distance / duration / CO2 / calories | **Ignored** — recomputed by `computeMetrics`/`ecoMetrics` from track |
 | Mode | Validated against enum (`walkrun`, `walking`, `running`, `cycling`, `driving`) |
 | Title / caption | Sanitized, truncated (80 / 220 chars) |
 | Photo file | Magic-byte validated (not just MIME), max 8 MB, base64 data URI in MongoDB |
@@ -434,39 +414,39 @@ Security is layered across transport, authentication, authorization, input valid
 
 ```mermaid
 flowchart TD
-    subgraph Transport["🔒 Transport & network"]
-        T1[HTTPS / WSS only]
-        T2[Vercel proxy — no direct onrender.com<br/>calls from browser (avoids ad-blocker blocking)]
-        T3[CORS allow-list + originGuard]
-        T4[Helmet Content Security Policy<br/>script-src 'self', object-src 'none']
-        T5[X-Content-Type-Options: nosniff]
+    subgraph Transport["Transport & network"]
+        T1["HTTPS / WSS only"]
+        T2["Vercel proxy - no direct onrender.com calls from browser"]
+        T3["CORS allow-list + originGuard"]
+        T4["Helmet Content Security Policy"]
+        T5["X-Content-Type-Options nosniff"]
     end
 
-    subgraph AuthN["🔑 Authentication"]
-        A1[Session cookie gr.sid<br/>httpOnly, SameSite=None, Secure]
-        A2[HMAC-SHA256 bearer token<br/>30-day expiry]
-        A3[tokenVersion revocation<br/>on logout / email change]
-        A4[Constant-time signature comparison]
+    subgraph AuthN["Authentication"]
+        A1["Session cookie gr.sid httpOnly Secure"]
+        A2["HMAC-SHA256 bearer token 30-day expiry"]
+        A3["tokenVersion revocation on logout / email change"]
+        A4["Constant-time signature comparison"]
     end
 
-    subgraph AuthZ["🛡️ Authorization & scoping"]
-        Z1[ensureAuth on every /api route]
-        Z2[Every query filtered by req.user.id]
-        Z3[Cross-user access → 404 (no IDOR)]
-        Z4[Leaderboard exposes public fields only]
+    subgraph AuthZ["Authorization & scoping"]
+        Z1["ensureAuth on every /api route"]
+        Z2["Every query filtered by req.user.id"]
+        Z3["Cross-user access returns 404 no IDOR"]
+        Z4["Leaderboard exposes public fields only"]
     end
 
-    subgraph Input["📝 Input validation & sanitization"]
-        I1[express-mongo-sanitize<br/>NoSQL injection protection]
-        I2[Type + range + enum checks<br/>on every field]
-        I3[Uploads validated by magic bytes<br/>not just MIME type]
-        I4[Client-supplied metrics ignored<br/>server recomputes everything]
+    subgraph Input["Input validation & sanitization"]
+        I1["express-mongo-sanitize NoSQL injection protection"]
+        I2["Type + range + enum checks on every field"]
+        I3["Uploads validated by magic bytes not just MIME"]
+        I4["Client-supplied metrics ignored server recomputes"]
     end
 
-    subgraph Realtime["⚡ Real-time (Socket.IO)"]
-        R1[Socket handshake authenticated<br/>(session or bearer token)]
-        R2[tokenVersion checked on connect]
-        R3[No raw io.emit to everyone<br/>events scoped to relevant users]
+    subgraph Realtime["Real-time Socket.IO"]
+        R1["Socket handshake authenticated session or bearer token"]
+        R2["tokenVersion checked on connect"]
+        R3["No raw io.emit to everyone events scoped to users"]
     end
 
     Transport --> AuthN
