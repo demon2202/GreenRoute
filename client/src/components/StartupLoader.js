@@ -113,7 +113,7 @@ export default function StartupLoader({ onComplete }) {
         if (tokenAtStart) {
           try {
             await axios.get('/health', {
-              timeout: 3500,
+              timeout: 15000,
               withCredentials: false,
               signal: controller.signal,
             });
@@ -133,7 +133,7 @@ export default function StartupLoader({ onComplete }) {
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
         try {
           const { data } = await axios.get('/api/auth/current_user', {
-            timeout: 4000,
+            timeout: 15000,
             headers,
             signal: controller.signal,
           });
