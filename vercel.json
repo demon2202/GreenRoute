@@ -13,6 +13,18 @@
     {
       "source": "/api/:path*",
       "destination": "https://greenroute-backend-syxi.onrender.com/api/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "https://greenroute-backend-syxi.onrender.com/health"
+    },
+    {
+      "source": "/socket.io",
+      "destination": "https://greenroute-backend-syxi.onrender.com/socket.io"
+    },
+    {
+      "source": "/socket.io/:path*",
+      "destination": "https://greenroute-backend-syxi.onrender.com/socket.io/:path*"
     }
   ]
 }

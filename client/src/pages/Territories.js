@@ -1101,7 +1101,10 @@ const Territories = ({ user, theme }) => {
   }, [fetchVisibleCells, showErrorMsg]);
 
   useEffect(() => {
-    const socketUrl = axios.defaults.baseURL || 'https://greenroute-backend-syxi.onrender.com';
+    // Same-origin Socket.IO when no absolute baseURL is configured; Vercel
+    // proxies /socket.io to the Render backend so ad-blockers never see
+    // onrender.com.
+    const socketUrl = (axios.defaults && axios.defaults.baseURL) || '';
     socket.current = io(socketUrl, {
       withCredentials: true,
       // Read the current token on every (re)connect attempt. Email changes

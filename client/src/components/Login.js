@@ -240,7 +240,7 @@ const Login = ({ onLogin }) => {
   const handleGoogleLogin = () => {
     setSessionExpired(false);
     setOauthError('');
-    const base = axios.defaults.baseURL || 'https://greenroute-backend-syxi.onrender.com';
+    const base = (axios.defaults && axios.defaults.baseURL) || '';
     window.location.href = `${base}/api/auth/google`;
   };
 

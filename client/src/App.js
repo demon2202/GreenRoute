@@ -25,7 +25,12 @@ const Leaderboard = lazy(() => import('./pages/Leaderboard'));
 const Territories = lazy(() => import('./pages/Territories'));
 
 const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-axios.defaults.baseURL = process.env.REACT_APP_API_URL || (isLocal ? 'http://localhost:5000' : 'https://greenroute-backend-syxi.onrender.com');
+// On production (Vercel) we deliberately do NOT set an absolute baseURL pointing
+// at Render. All axios calls then stay same-origin (green-route-seven.vercel.app)
+// and Vercel proxies /api, /health and /socket.io to the Render backend. This
+// avoids ad-blockers / privacy extensions blocking direct onrender.com requests.
+const configuredBase = process.env.REACT_APP_API_URL ? String(process.env.REACT_APP_API_URL).replace(/\/+$/, '') : '';
+axios.defaults.baseURL = isLocal ? 'http://localhost:5000' : (configuredBase || undefined);
 axios.defaults.withCredentials = true;
 axios.defaults.timeout = 25000;
 
