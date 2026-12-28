@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import mapboxgl from 'mapbox-gl';
+import { useUI } from '../components/UIProvider';
 import './SearchBox.css';
 
 /* ═══════════════════════════════════════════════════════════
@@ -426,6 +427,7 @@ export default function SearchBox({
   getMapCenter,       // () => {lng, lat} - live map centre (handles panning)
   onUseCurrentLocation, // () => void - GPS locate handler from parent
 }) {
+  const { toast } = useUI();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [focused, setFocused] = useState(false);
@@ -545,6 +547,16 @@ export default function SearchBox({
       onPlacePin('origin', place.coordinates);
       setQuery(''); setDismissed(true);
     } else {
+      // Prevent setting the same location as both origin and destination
+      const isSameLoc = (
+        place.coordinates[0] === origin.coordinates[0] &&
+        place.coordinates[1] === origin.coordinates[1]
+      );
+      if (isSameLoc) {
+        setQuery(''); setDismissed(true);
+        toast('Destination cannot be the same as your starting point.', 'error');
+        return;
+      }
       setDestination(place);
       onPlacePin('dest', place.coordinates);
       setQuery(''); setDismissed(true);

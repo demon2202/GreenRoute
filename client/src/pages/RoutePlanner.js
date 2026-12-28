@@ -1205,6 +1205,12 @@ const RoutePlanner = ({ user }) => {
   /* ── State ── */
   const [origin,        setOrigin]        = useState(null);
   const [destination,   setDestination]   = useState(null);
+
+  /* ── Helpers ── */
+  const isSameLocation = (a, b) => {
+    if (!a || !b || !a.coordinates || !b.coordinates) return false;
+    return a.coordinates[0] === b.coordinates[0] && a.coordinates[1] === b.coordinates[1];
+  };
   const [routes,        setRoutes]        = useState([]);
   const [selectedRoute, setSelectedRoute] = useState(null);
   const [loading,       setLoading]       = useState(false);
@@ -2090,6 +2096,13 @@ const RoutePlanner = ({ user }) => {
 
       const addressName = await reverseGeocode(lng, lat);
 
+      // Prevent setting the same location as both origin and destination
+      if (origin && origin.coordinates[0] === lng && origin.coordinates[1] === lat) {
+        toast('Destination cannot be the same as your starting point.', 'error');
+        setSaveMsg('');
+        return;
+      }
+
       setDestination({
         coordinates: [lng, lat],
         name: addressName
@@ -2659,6 +2672,11 @@ const RoutePlanner = ({ user }) => {
     const destinationNow = (destOverride?.coordinates ? destOverride : null)
       || destinationRef.current || destination;
     if(!originNow||!destinationNow) return;
+    if(isSameLocation(originNow, destinationNow)){
+      toast('Origin and destination cannot be the same location.', 'error');
+      setRouteError('Origin and destination cannot be the same location.');
+      return;
+    }
     if(!modes.length) { toast('Select at least one transport mode.', 'warning'); return; }
     setRouteError('');
     setRouteNotice('');
