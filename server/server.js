@@ -257,16 +257,38 @@ app.get('/health', (req, res) => {
   });
 });
 
-const SELF_URL = process.env.SERVER_URL;
-if (IS_PROD && SELF_URL) {
-  const https = require('https');
-  const keepAlive = () => {
-    https.get(`${SELF_URL}/health`, () => {}).on('error', () => {});
-  };
-  setTimeout(() => {
-    keepAlive();
-    setInterval(keepAlive, 13 * 60 * 1000);
-  }, 5 * 60 * 1000);
+// A process cannot wake itself after Render spins it down; this only keeps an
+// already-running production instance warm between requests. External pingers
+// (GitHub Actions, UptimeRobot) are what wake a sleeping instance.
+const SELF_URL = (process.env.SERVER_URL || '').replace(/\/+$/, '');
+if (IS_PROD && process.env.GR_TEST_MODE !== '1' && SELF_URL) {
+    let healthUrl = null;
+    try {
+        const parsed = new URL('/health', `${SELF_URL}/`);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            healthUrl = parsed;
+        } else {
+            throw new Error('unsupported protocol');
+        }
+    } catch {
+        console.error('Self-ping disabled: SERVER_URL must be a valid http(s) URL.');
+    }
+    if (healthUrl) {
+        const client = healthUrl.protocol === 'http:' ? require('http') : require('https');
+        const keepAlive = () => {
+            try {
+                const req = client.get(healthUrl, { timeout: 15000 }, (res) => res.resume());
+                req.on('timeout', () => req.destroy());
+                req.on('error', () => {});
+            } catch (err) {
+                console.error(`Self-ping error: ${err.message}`);
+            }
+        };
+        setTimeout(() => {
+            keepAlive();
+            setInterval(keepAlive, 13 * 60 * 1000);
+        }, 5 * 60 * 1000);
+    }
 }
 
 app.use((err, req, res, next) => {
