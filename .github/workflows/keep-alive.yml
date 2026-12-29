@@ -1,0 +1,32 @@
+name: Keep Backend Warm
+
+on:
+  # Scheduled runs are disabled while this repository is private: scheduled
+  # workflows consume GitHub Actions minutes on private repositories, and the
+  # free plan has a monthly limit. If the repository becomes public, uncomment
+  # the schedule below.
+  # schedule:
+  #   # Every 5 minutes, offset from the busy :00 mark.
+  #   - cron: '1-59/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping health endpoint
+        env:
+          HEALTH_URL: ${{ vars.RENDER_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "::error::Repository variable RENDER_HEALTH_URL is not set. Add it under Settings > Secrets and variables > Actions > Variables, for example https://<service>.onrender.com/health"
+            exit 1
+          fi
+          curl --max-time 90 --retry 3 --retry-delay 10 --retry-all-errors -fsS -o /dev/null -w 'HTTP %{http_code} in %{time_total}s\n' "$HEALTH_URL"
