@@ -411,7 +411,7 @@ sequenceDiagram
     S-->>V: 200 route cards
     V-->>C: 200 route cards
 
-    Note over C: User travels; planner verifies real GPS progress
+    Note over C: User travels — planner verifies real GPS progress
     C->>V: POST /api/history {originName, destinationName, coords, mode, routeCoordinates, duration, clientId}
     V->>S: proxy
     S->>S: validate geometry (2-5000 points), start/end within 1.5 km
@@ -458,12 +458,12 @@ sequenceDiagram
     C->>T: POST /api/territory/claim {boundary polygon}
     T->>T: 1. Validate polygon closed, no self-intersection
     T->>T: 2. Check size limits (0.1-5 km perimeter, <= 0.5 km2)
-    T->>DB: 3. Load user; enforce 15-minute creation cooldown
+    T->>DB: 3. Load user, enforce 15-minute creation cooldown
     T->>DB: 4. Enforce rolling 24-hour claim cap
     T->>DB: 5. Load server track points (last 2 hours), never client lat/lng as proof
     T->>T: 6. Evidence: 8+ points, fresh fix, 70% outline coverage, pace <= 15 km/h
     alt evidence OK
-        T->>DB: 7. Three-stage overlap check; merge with own adjacent territory
+        T->>DB: 7. Three-stage overlap check, merge with own adjacent territory
         alt no blocking overlap
             T->>DB: 8. Write Territory + TerritoryActivity + Notification in a transaction
             T-->>C: 200 Territory created
@@ -544,7 +544,7 @@ sequenceDiagram
     end
 
     C->>T: PATCH /api/terra/activities/:id {title, caption, videoCaption, bg, mapStyle, cardStats}
-    T->>T: Sanitize and length-limit text; ignore client metrics
+    T->>T: Sanitize and length-limit text, ignore client metrics
     T->>DB: Update story fields only
     T-->>C: 200 story updated
 
