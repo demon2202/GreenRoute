@@ -1,5 +1,7 @@
 # GreenRoute
 
+[![GitHub: demon2202](https://img.shields.io/badge/GitHub-demon2202-181717?style=flat-square&logo=github&logoColor=white)](https://github.com/demon2202)
+
 **Eco-friendly, territory-based navigation.** Plan low-carbon routes, save the places you use often, track your trip history, claim real-world territory by walking its boundary, and record ROAM journeys with photos, video and shareable story cards.
 
 GreenRoute is a full-stack MERN application built around one idea: the greenest trip is the one you can see, compare and feel good about taking. It recommends walking, cycling and transit options, shows the carbon each choice avoids, and turns everyday movement into something worth returning to — a ledger of trips, a map of ground covered, and a journal of journeys.
@@ -846,4 +848,4 @@ GreenRoute treats the **server as the authority** for anything that affects a us
 
 ---
 
-*Built with MERN · Mapbox GL · Socket.IO · MongoDB*
+*© 2026 [demon2202](https://github.com/demon2202) · Built with MERN · Mapbox GL · Socket.IO · MongoDB*
