@@ -17,6 +17,7 @@ import { clearAllCache } from '../utils/cache';
  *   current_user).
  */
 const AUTO_RETRY_MS = 5000;
+const SLOW_START_SECONDS = 20;
 
 const readStoredToken = () => {
   try { return localStorage.getItem('gr_token'); } catch { return null; }
@@ -27,6 +28,8 @@ export default function StartupLoader({ onComplete }) {
   const [slow, setSlow] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const startedAtRef = useRef(Date.now());
   const finishedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
@@ -39,6 +42,18 @@ export default function StartupLoader({ onComplete }) {
     const timer = setTimeout(() => setSlow(true), 6000);
     return () => clearTimeout(timer);
   }, [phase, retryTick]);
+
+  // Tick the elapsed-time label while the waking-up screen is visible. Count
+  // from the start of this boot attempt, including the initial request.
+  useEffect(() => {
+    if (phase !== 'error') return undefined;
+    const update = () => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    };
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [phase]);
 
   // While the connection-error screen is visible, keep retrying in the background.
   useEffect(() => {
@@ -196,8 +211,8 @@ export default function StartupLoader({ onComplete }) {
   if (phase === 'error') {
     return (
       <div style={S.container}>
-        <div style={S.card} role="alert">
-          <div style={S.errorIcon}>
+        <div style={S.card}>
+          <div style={S.errorIcon} aria-hidden="true">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="10" />
               <line x1="12" y1="6" x2="12" y2="12" />
@@ -205,12 +220,20 @@ export default function StartupLoader({ onComplete }) {
             </svg>
           </div>
           <div style={S.textCol}>
-            <div style={{ ...S.errorTitle, maxWidth: 320 }}>
-              {"Can't reach the server, it may be waking up"}
+            <div style={S.alertCopy} role="alert">
+              <div style={{ ...S.errorTitle, maxWidth: 320 }}>
+                {"Can't reach the server, it may be waking up"}
+              </div>
+              <div style={S.errorSub}>
+                Your session is saved. We'll keep trying in the background.
+              </div>
             </div>
-            <div style={S.errorSub}>
-              Your session is saved. We'll keep trying in the background.
-            </div>
+            <div style={S.tryingText}>Trying for {elapsedSeconds} s</div>
+            {elapsedSeconds >= SLOW_START_SECONDS && (
+              <div style={S.slowStartText} role="status">
+                Free servers can take up to a minute to wake up.
+              </div>
+            )}
           </div>
           <button type="button" style={S.retryBtn} onClick={handleRetry}>
             Try again
@@ -314,6 +337,25 @@ const S = {
     flexDirection: 'column',
     alignItems: 'center',
     gap: '0.25rem',
+  },
+  alertCopy: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '0.25rem',
+  },
+  tryingText: {
+    marginTop: '0.2rem',
+    fontSize: '0.82rem',
+    fontWeight: 600,
+    color: 'var(--text-secondary, #5F7163)',
+    fontVariantNumeric: 'tabular-nums',
+  },
+  slowStartText: {
+    fontSize: '0.82rem',
+    color: 'var(--text-muted, #55685B)',
+    lineHeight: 1.45,
+    maxWidth: 320,
   },
   brandTitle: {
     fontFamily: "'Newsreader', Georgia, serif",
